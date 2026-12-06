@@ -241,8 +241,8 @@
       </section>
 
       <section class="view" id="view-policy">
-        <div class="page-head"><div class="eyebrow">Explainable routing</div><h1>Retrieval policy</h1><p class="intro">The current router selects a retrieval path from the query and available services. These are real code rules, not learned Q-values.</p></div>
-        <section class="panel"><h2>Route rules</h2><p class="panel-sub">The first matching configured route is used. No extra LLM call is needed to route a query.</p><div id="policy-routes"></div></section>
+        <div class="page-head"><div class="eyebrow">Explainable routing</div><h1>Retrieval policy</h1><p class="intro">A persistent Q-learning router selects among passage, graph, and combined retrieval using query features and available services.</p></div>
+        <section class="panel"><h2>Available routes</h2><p class="panel-sub">Verified answer evidence updates route values. A small exploration rate compares available paths over time.</p><div id="policy-routes"></div></section>
         <section class="panel" style="margin-top:13px"><h2>Most recent route</h2><div class="side-card"><span>Question</span><b id="policy-query">No query yet</b></div><div class="side-card"><span>Selected method</span><b id="policy-method">—</b></div><div class="side-card"><span>Reason</span><b id="policy-reason">Ask or search a question to see its actual routing decision.</b></div></section>
       </section>
     </main>

@@ -5,14 +5,14 @@ This repository implements a configurable evidence pipeline: **input → ingesti
 ## What works now
 
 - Upload a question and PDF, DOCX, HTML, TXT, Markdown, or image files to a session.
-- Extract document text, preserve PDF page numbers, and use Tesseract OCR for images or textless PDF pages when Tesseract is installed.
+- Extract and clean document text across supported formats, preserve PDF page numbers and scientific content, and use Tesseract OCR for images or textless PDF pages when Tesseract is installed.
 - Search evidence with SQLite FTS5 BM25; optionally add semantic embeddings and hybrid rank fusion through an explicitly configured OpenAI-compatible endpoint.
 - Select a free local AstroBERT astronomy embedding backend, keyword-only mode, or an external embeddings API. Local embeddings keep passage text on the computer.
-- Route identifier and relationship questions through optional Neo4j Aura or another Neo4j database, then combine graph evidence with normal retrieval. The API reports the selected method and reason.
+- Use a persistent Q-learning router to choose passage, graph, or combined retrieval; independently verified answer claims provide the learning signal. Neo4j remains optional.
 - Plan focused query clauses, rerank by query coverage and caller-supplied source tier, and briefly cache session searches.
 - Select SQLite/local files for development or Postgres/pgvector plus Garage S3-compatible object storage for a service-backed setup.
 - Queue larger uploads through Redis Streams, run a worker with up to three attempts, and poll job status.
-- Search arXiv abstracts and generate answers through a configured OpenAI-compatible model endpoint (the Gemini API works here). Each claim is checked through a separately named verification model and a second retrieval pass. Generated citations are restricted to retrieved sources, and the result is saved to the audit log.
+- Search arXiv abstracts and generate answers through a configured OpenAI-compatible model endpoint. The default example uses free Qwen models through OpenRouter. Each claim is checked through a separately named verification model and a second retrieval pass. Generated citations are restricted to retrieved sources, and the result is saved to the audit log.
 - Use the answer panel in the interface to see per-claim verdicts, draft citations, verification evidence, and notes.
 
 API details are available at `/docs` when the server is running.
@@ -38,7 +38,7 @@ uv sync --extra astro-embeddings --extra graph
 
 Set `EMBEDDING_BACKEND=local` to use AstroBERT for both document and query vectors. The first use downloads the model and requires network access; later embedding runs are local. Set `EMBEDDING_BACKEND=none` for keyword-only search, or choose `api` to send embeddings to a hosted provider. For Neo4j, create a free AuraDB instance and set `NEO4J_URI`, `NEO4J_USER`, and `NEO4J_PASSWORD`. Graph storage is separate from the SQLite/Postgres catalog and activates only when the URI is configured.
 
-The example `.env` uses Gemini's OpenAI-compatible chat endpoint and two different model IDs as free-tier starting settings. Add your own AI Studio API key in `LLM_API_KEY`; never put it in browser code or commit `.env`. Provider free quotas and availability can change, and free-tier requests may be used to improve provider products. User evidence sent to Gemini leaves this computer. For a local-only workflow, leave the chat settings empty; answer generation will remain unavailable until a model endpoint is configured.
+The example `.env` uses OpenRouter's OpenAI-compatible endpoint and separate Qwen models for drafting and verification. Since free model endpoints can be withdrawn, each request tries the configured Qwen model, the other Qwen model, and then OpenRouter's `openrouter/free` router. That last fallback can select a non-Qwen model that supports the required JSON output. Create an OpenRouter API key and put it in `LLM_API_KEY`; never put it in browser code or commit `.env`. OpenRouter's free model access is rate-limited (currently 50 requests per day and 20 per minute), and failed attempts count toward the daily cap. Your questions and evidence leave this computer and are sent through OpenRouter to its selected inference provider; review their data terms before using sensitive documents. For a local-only workflow, leave the chat settings empty; answer generation will remain unavailable until a model endpoint is configured.
 
 To use the service-backed setup, set `STORAGE_BACKEND=postgres` and `OBJECT_STORAGE_BACKEND=s3` in `.env`, then start services:
 

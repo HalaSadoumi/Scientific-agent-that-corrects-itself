@@ -6,6 +6,7 @@ import html
 import re
 import shutil
 import subprocess
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +32,19 @@ class TextChunk:
     start_offset: int
     end_offset: int
     kind: str = "paragraph"
+
+
+def clean_text(text: str) -> str:
+    """Normalize extracted scientific text without removing scientific content."""
+    text = unicodedata.normalize("NFKC", text).replace("\x00", "").replace("\ufeff", "")
+    text = re.sub(r"[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]", " ", text)
+    text = re.sub(r"(?<=\w)-\s*\r?\n\s*(?=\w)", "", text)
+    text = re.sub(r"(?im)^\s*page\s+\d+(?:\s+of\s+\d+)?\s*$", "", text)
+    text = re.sub(r"(?im)^\s*\d+\s+of\s+\d+\s*$", "", text)
+    text = re.sub(r"[ \t\f\v]+", " ", text)
+    text = re.sub(r" *\r?\n *", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
 
 
 def _tesseract_command(configured: str | None = None) -> str | None:
@@ -94,7 +108,7 @@ def parse_file(
         return ParsedFile(
             "tesseract" if status in {"completed", "no_text"} else "image-storage-only",
             filename,
-            (ExtractedPage(1, text),) if text else (),
+            (ExtractedPage(1, clean_text(text)),) if text else (),
             status,
         )
     if suffix == ".pdf":
@@ -158,7 +172,7 @@ def parse_file(
                         text = text + "\n" + "\n".join(rendered) if rendered else text
                 except Exception:
                     pass
-                pages_list.append(ExtractedPage(i + 1, text))
+                pages_list.append(ExtractedPage(i + 1, clean_text(text)))
         state = (
             "completed"
             if "completed" in ocr_states
@@ -177,7 +191,7 @@ def parse_file(
                 " | ".join(cell.text for cell in row.cells) for row in table.rows
             )
             text += "\n[TABLE]\n" + table_text + "\n[/TABLE]"
-        return ParsedFile("python-docx", filename, (ExtractedPage(1, text),))
+        return ParsedFile("python-docx", filename, (ExtractedPage(1, clean_text(text)),))
     raw = path.read_text(encoding="utf-8", errors="replace")
     if suffix in {".html", ".htm"}:
         from html.parser import HTMLParser
@@ -207,7 +221,7 @@ def parse_file(
         extractor = TextExtractor()
         extractor.feed(raw)
         raw = html.unescape("".join(extractor.parts))
-    clean = re.sub(r"[ \t]+", " ", raw)
+    clean = clean_text(raw)
     return ParsedFile(
         "html-parser" if suffix in {".html", ".htm"} else "utf8-text",
         filename,
@@ -245,3 +259,56 @@ def chunk_pages_with_metadata(
 def chunk_pages(pages: tuple[ExtractedPage, ...], size: int, overlap: int) -> list[tuple[int, str]]:
     """Compatibility helper returning page/text pairs."""
     return [(chunk.page, chunk.text) for chunk in chunk_pages_with_metadata(pages, size, overlap)]
+
+
+def chunk_pages_strategy(
+    pages: tuple[ExtractedPage, ...], size: int, overlap: int, strategy: str
+) -> list[TextChunk]:
+    """Chunk normalized pages by fixed windows, sentences, or paragraphs."""
+    if strategy not in {"fixed_char", "sentence", "paragraph"}:
+        raise ValueError(f"Unknown chunking strategy: {strategy}")
+    if strategy == "fixed_char":
+        return chunk_pages_with_metadata(pages, size, overlap)
+    if size < 100 or overlap < 0 or overlap >= size:
+        raise ValueError("chunk size must be at least 100 and overlap must be smaller than size")
+    chunks: list[TextChunk] = []
+    for page in pages:
+        text = clean_text(page.text)
+        units = (
+            [part.strip() for part in re.split(r"\n\s*\n+", text) if part.strip()]
+            if strategy == "paragraph"
+            else [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+        )
+        start = 0
+        packed = ""
+        for unit in units:
+            if len(unit) > size:
+                if packed:
+                    chunks.append(TextChunk(page.number, packed, start, start + len(packed)))
+                    start += len(packed)
+                    packed = ""
+                fallback = chunk_pages_with_metadata(
+                    (ExtractedPage(page.number, unit),), size, overlap
+                )
+                chunks.extend(
+                    TextChunk(
+                        c.page,
+                        c.text,
+                        start + c.start_offset,
+                        start + c.end_offset,
+                        c.kind,
+                    )
+                    for c in fallback
+                )
+                start += len(unit)
+                continue
+            candidate = f"{packed}\n\n{unit}" if packed else unit
+            if packed and len(candidate) > size:
+                chunks.append(TextChunk(page.number, packed, start, start + len(packed)))
+                start += max(1, len(packed) - overlap)
+                packed = unit
+            else:
+                packed = candidate
+        if packed:
+            chunks.append(TextChunk(page.number, packed, start, start + len(packed)))
+    return chunks

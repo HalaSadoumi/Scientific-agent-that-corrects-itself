@@ -56,7 +56,9 @@ class Settings(BaseSettings):
     llm_api_base: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
+    llm_model_fallbacks: str | None = None
     verification_model: str | None = None
+    verification_model_fallbacks: str | None = None
 
     @property
     def database_url(self) -> str:

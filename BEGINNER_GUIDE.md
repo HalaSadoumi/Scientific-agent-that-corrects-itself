@@ -84,7 +84,7 @@ The original file is kept so there is a source artifact behind the extracted tex
 - **`config.py`** — Reads settings from environment variables and `.env`. It includes local data paths, upload and chunk limits, optional OCR/model settings, and Postgres, Redis, and S3-compatible storage connections.
 - **`api/main.py`** — Creates the FastAPI application and defines its HTTP endpoints and response shapes. This is the entry point used when launching the server.
 - **`schemas/`** — Pydantic data models. These describe and validate structured concepts such as documents, chunks, pages, trust tiers, quantities, and visual objects. Some of these models describe the planned scientific agent and are not all connected to the current SQLite/API path yet.
-- **`ingestion/pipeline.py`** — Knows how to read supported formats, optionally ask Tesseract to read images/scanned pages, and split extracted text into chunks.
+- **`ingestion/pipeline.py`** — Reads supported formats, normalizes Unicode and OCR/layout whitespace, joins words split across line endings, optionally asks Tesseract to read images/scanned pages, and splits extracted text into chunks. Cleanup preserves scientific terms, equations, units, and numbers rather than deleting content words based on generic stopword lists.
 - **`ingestion/jobs.py`** — Performs one queued ingestion job: load the original file, parse it, create chunks, optionally create embeddings, and save it to the catalog.
 - **`ingestion/worker.py`** — Runs as a separate process, reads Redis Stream jobs, updates their status, retries failures up to three attempts, and recovers abandoned jobs.
 - **`retrieval/embeddings.py`** — Optional client for an OpenAI-compatible embeddings endpoint. It converts text into numeric vectors so related phrases can be found even when they do not share words. It is inactive unless an endpoint is configured.
@@ -181,7 +181,7 @@ Open `http://127.0.0.1:8000/` for the app-style interface. The left navigation c
 - **Evidence** runs normal BM25/vector retrieval and graph-only retrieval side by side, with source filename, page, chunk, and trust label.
 - **Policy** describes the real deterministic routing rules and the most recent route. It does not show made-up Q-learning scores; that learning feature is not implemented.
 
-The right panel is a session snapshot. Its metrics are fetched from `/sessions/{session_id}/snapshot`, graph counts from `/sessions/{session_id}/graph`, and safe configuration indicators from `/capabilities`. The credentials themselves are never returned to the browser. `/sessions/{session_id}/graph/search` returns graph-only evidence for the Evidence view, and `/routing/policy` describes the route rules.
+The right panel is a session snapshot. Its metrics are fetched from `/sessions/{session_id}/snapshot`, graph counts from `/sessions/{session_id}/graph`, and safe configuration indicators from `/capabilities`. The credentials themselves are never returned to the browser. `/sessions/{session_id}/graph/search` returns graph-only evidence for the Evidence view, and `/routing/policy` describes the learned retrieval routes.
 
 ## 6. What the file reader supports
 
@@ -243,7 +243,9 @@ Settings can be supplied as environment variables or in `.env`. The most relevan
 | `LLM_API_BASE` | unset | Enables answer drafting and verification through an OpenAI-compatible endpoint. |
 | `LLM_API_KEY` | unset | Provider credential; needed only if the provider requires it. |
 | `LLM_MODEL` | unset | Model used to draft answers. |
+| `LLM_MODEL_FALLBACKS` | unset | Comma-separated OpenRouter model fallback IDs, in order. |
 | `VERIFICATION_MODEL` | unset | A different model name used for claim checks. |
+| `VERIFICATION_MODEL_FALLBACKS` | unset | Comma-separated OpenRouter verifier fallback IDs, in order. |
 | `STORAGE_BACKEND` | `sqlite` | `sqlite` for the local file catalog or `postgres` for Postgres/pgvector. |
 | `OBJECT_STORAGE_BACKEND` | `local` | `local` for files beneath `data/` or `s3` for Garage/S3-compatible storage. |
 | `POSTGRES_HOST` | `127.0.0.1` | Postgres server name/address from the API host. |
@@ -336,13 +338,9 @@ The local development setup uses one Garage node with no redundancy. The Postgre
 
 ### Choosing a retrieval method for each question
 
-`src/agent/retrieval/routing.py` is the small, transparent “agent” that selects a retrieval route. It examines the words and astronomy identifiers in the question and returns both a method name and a human-readable reason. It does not ask an LLM to choose, so a result is repeatable and does not spend extra API calls.
+`src/agent/retrieval/routing.py` uses persistent tabular Q-learning. Its state includes relation/identifier intent and which vector and graph services are available. It selects passage retrieval, graph-only retrieval, or a combined route, then returns the selected method and reason without asking an LLM to route.
 
-- A relationship question (for example, how an object relates to an observation) uses **graph plus regular retrieval** when Neo4j is configured.
-- When semantic vectors are available, an ordinary question uses **hybrid BM25 + vector search**.
-- When they are not, it uses **SQLite BM25 keyword search**. That route works locally without an API key.
-
-This is an initial policy, not a learned decision system. The interface and retrieval response show the selected method/reason. Once a labeled astronomy evaluation set exists, the policy can be compared against alternatives. Q-learning should wait until feedback is tied to evidence correctness rather than user satisfaction alone.
+The initial Q-values use query intent as an explainable prior. A small exploration rate tries available alternatives. After an answer is independently checked, the verifier's segment verdicts provide the reward: supported claims score +1, uncertain claims -0.25, unsupported claims -0.5, and contradicted claims -1. Q-values are stored in `data/routing_q.sqlite3`. This is online learning from the configured verifier, so compare its behavior against passage-level benchmark judgments as that evaluation set grows.
 
 ### Free astronomy embeddings
 
@@ -362,7 +360,7 @@ Entity extraction currently recognizes a conservative list of astronomical catal
 
 The web page now has a **Draft and verify** action. The backend uses retrieved passages to ask the configured writing model to produce short, separately checkable claims. It rejects citations that do not match IDs in its retrieved evidence. For every claim it runs retrieval again, then asks the separately named verifier model whether that claim is supported, contradicted, or uncertain. It saves the answer and evidence record in the audit log. The interface shows the verdict, the draft's citations, the verifier's evidence, and verifier notes.
 
-The `.env.example` shows Gemini's native API base with separate answer and verifier model IDs. Gemini API free-tier quotas and model availability change; configure a key and check the current provider limits. Evidence submitted to Gemini leaves the computer, and free-tier terms may permit use of requests to improve the provider's products. The key stays on the API server in `.env`, never in the web page. If there is no model configuration, upload and retrieval still work, but answer generation returns a setup error. Independent model calls can still be wrong, so `supported` is a model verdict based on supplied passages—not proof.
+The `.env.example` uses OpenRouter's OpenAI-compatible API with separate Qwen answer and verifier models. Since free model endpoints can be withdrawn, each role has an ordered fallback list ending in `openrouter/free`; that dynamic fallback may choose a non-Qwen model with structured output support. Create an OpenRouter API key and set it as `LLM_API_KEY` in the project `.env`; the key stays on the API server and must never go in browser code. OpenRouter's free model usage is rate-limited. Evidence and questions leave the computer and are sent through OpenRouter to an inference provider, so review provider data terms before sending sensitive documents. If there is no model configuration, upload and retrieval still work, but answer generation returns a setup error. Independent model calls can still be wrong, so `supported` is a model verdict based on supplied passages—not proof.
 
 The browser's answer view escapes text before displaying it, labels empty/uncertain verdicts, and includes an audit ID so a user can open the saved API audit record. It does not automatically rewrite unsupported claims: correction and dependency checks need a stronger evaluated design before they should alter scientific statements.
 
@@ -400,4 +398,4 @@ To move closer to the whole architecture, the remaining work includes:
 
 External embeddings, chat-model calls, and live arXiv requests were not exercised by tests because they require provider credentials or external network access. Those features use mocked tests for their application behavior. Tesseract OCR logic was implemented, but this computer does not currently have the Tesseract executable, so real OCR quality still needs a live sample-file check.
 
-The end-to-end path that was exercised locally uses Postgres/pgvector, Garage S3-compatible storage, Redis Streams, a queued text upload, and subsequent retrieval. The complete generation path has unit coverage for citation filtering and audit logging, but still needs live evaluation with the chosen models. The graph connector, local AstroBERT model download/encoding, Gemini calls, and real Tesseract OCR require their optional services/programs and credentials, so offline automated tests mock or skip those external capabilities.
+The end-to-end path that was exercised locally uses Postgres/pgvector, Garage S3-compatible storage, Redis Streams, a queued text upload, and subsequent retrieval. The complete generation path has unit coverage for citation filtering and audit logging, but still needs live evaluation with the chosen models. The graph connector, local AstroBERT model download/encoding, OpenRouter model calls, and real Tesseract OCR require their optional services/programs and credentials, so offline automated tests mock or skip those external capabilities.
