@@ -1,4 +1,5 @@
 import io
+import json
 from subprocess import CompletedProcess
 from types import SimpleNamespace
 from uuid import uuid4
@@ -118,6 +119,8 @@ def test_upload_is_indexed_and_retrieval_is_session_scoped(tmp_path, monkeypatch
             llm_api_key=None,
             llm_model=None,
             verification_model=None,
+            llm_model_fallbacks=None,
+            verification_model_fallbacks=None,
         ),
     )
     client = TestClient(app)
@@ -189,6 +192,8 @@ def test_image_is_stored_without_claiming_ocr(tmp_path, monkeypatch) -> None:
             llm_api_key=None,
             llm_model=None,
             verification_model=None,
+            llm_model_fallbacks=None,
+            verification_model_fallbacks=None,
         ),
     )
     client = TestClient(app)
@@ -227,6 +232,8 @@ def test_embedding_search_finds_passage_without_shared_words(tmp_path, monkeypat
             llm_api_key=None,
             llm_model=None,
             verification_model=None,
+            llm_model_fallbacks=None,
+            verification_model_fallbacks=None,
         ),
     )
     monkeypatch.setattr(
@@ -273,6 +280,8 @@ def test_answer_checks_generated_citations_and_records_audit(tmp_path, monkeypat
             llm_api_key="test-key",
             llm_model="writer",
             verification_model="checker",
+            llm_model_fallbacks=None,
+            verification_model_fallbacks=None,
         ),
     )
     client = TestClient(app)
@@ -301,7 +310,18 @@ def test_answer_checks_generated_citations_and_records_audit(tmp_path, monkeypat
                     }
                 ]
             }
-        return {"verdict": "supported", "citations": [citation], "notes": "Matches the passage."}
+        claims = json.loads(kwargs["user"])["claims"]
+        assert len(claims) == 1
+        return {
+            "results": [
+                {
+                    "id": claims[0]["id"],
+                    "verdict": "supported",
+                    "citations": [citation],
+                    "notes": "Matches the passage.",
+                }
+            ]
+        }
 
     monkeypatch.setattr(main, "chat_json", fake_chat_json)
     response = client.post(

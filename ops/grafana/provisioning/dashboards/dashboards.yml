@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: agent
+    folder: Scientific Verification Agent
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

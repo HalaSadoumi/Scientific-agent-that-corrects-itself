@@ -56,6 +56,23 @@ uv run python -m agent.ingestion.worker
 
 Postgres initializes its tables and pgvector extension on first use. Garage creates the configured bucket on startup. The single-node Garage setup is for local development and has no data redundancy.
 
+## MLOps: metrics, dashboards, experiment tracking
+
+The API exposes Prometheus metrics at `GET /metrics` (turn off with `METRICS_ENABLED=false`); the worker serves its own on `127.0.0.1:${WORKER_METRICS_PORT:-9101}`. Metrics cover request rate and latency, retrieval latency per route, cache hit ratio, LLM latency and errors per role/model, claim verdicts, answer supported-ratio, router reward, and ingestion job outcomes. Labels never contain questions, filenames, or session IDs.
+
+Start MLflow, Prometheus, and Grafana (Docker Desktop must be running):
+
+```powershell
+uv sync --extra mlops
+docker compose --profile mlops up -d mlflow prometheus grafana
+```
+
+- MLflow UI: http://127.0.0.1:5000. Log retrieval benchmarks with `uv run python -m agent.retrieval.benchmark --documents benchmarks/corpus --qrels benchmarks/qrels.jsonl --mlflow`. Set `MLFLOW_LOG_ANSWERS=true` to also log one run per `/answer` (models, route, verdict counts, supported/flag ratio; no question or evidence text).
+- Prometheus: http://127.0.0.1:9090 (scrapes the API and worker running on the host).
+- Grafana: http://127.0.0.1:3000 (login from `GRAFANA_ADMIN_USER`/`GRAFANA_ADMIN_PASSWORD`), dashboard "Agent overview" is provisioned automatically.
+
+Tracking is best-effort: if MLflow is unreachable the answer or benchmark still completes.
+
 ## Common API calls
 
 Upload synchronously:
@@ -94,6 +111,6 @@ Uploads accept an optional multipart `source_tier` (`t0_user`, `t1_scholarly`, `
 - The schema is initialized in code; versioned migrations and a full data-deletion workflow are not yet implemented.
 - The job queue has retry and pending-message recovery behavior, but the worker is a separate process that must be run. Parsing is still CPU-bound and should be load-tested for the target document sizes.
 - The verifier is a second configured model call over a separate retrieval pass, not a scientific proof system. It can still make mistakes. Automatic surgical correction and cascade/dependency checks are not implemented.
-- API authentication, per-user authorization, request quotas, and production monitoring still need to be added before exposing the service to untrusted users.
+- API authentication, per-user authorization, request quotas, and alerting rules still need to be added before exposing the service to untrusted users.
 
 Run checks with `uv run pytest` and `uv run ruff check src tests`.

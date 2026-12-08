@@ -9,10 +9,12 @@ import socket
 import uuid
 from typing import cast
 
+from prometheus_client import start_http_server
 from redis.asyncio import Redis
 
 from agent.config import get_settings
 from agent.ingestion.jobs import process_input_job
+from agent.mlops import metrics
 
 STREAM = "ingestion:stream"
 GROUP = "ingestion:workers"
@@ -37,6 +39,7 @@ async def _handle(redis: Redis, message_id: str, fields: dict[str, str]) -> None
         logger.exception("Ingestion job %s failed on attempt %s", payload["job_id"], attempt)
         safe_error = f"Ingestion failed ({type(exc).__name__})"
         if attempt < MAX_ATTEMPTS:
+            metrics.INGESTION_JOBS.labels("retried").inc()
             next_attempt = attempt + 1
             await redis.hset(
                 job_key,
@@ -46,11 +49,17 @@ async def _handle(redis: Redis, message_id: str, fields: dict[str, str]) -> None
             payload["attempt"] = next_attempt
             await redis.xadd(STREAM, {"payload": json.dumps(payload)})
         else:
+            metrics.INGESTION_JOBS.labels("failed").inc()
             await redis.hset(
                 job_key,
                 mapping={"status": "failed", "error": safe_error},
             )
     else:
+        metrics.INGESTION_JOBS.labels("completed").inc()
+        metrics.DOCUMENTS_INGESTED.labels(
+            result["parser"], result["source_tier"], "worker"
+        ).inc()
+        metrics.CHUNKS_INGESTED.inc(result["chunk_count"])
         await redis.hset(
             job_key,
             mapping={"status": "completed", "result": json.dumps(result), "error": ""},
@@ -62,6 +71,9 @@ async def _handle(redis: Redis, message_id: str, fields: dict[str, str]) -> None
 
 async def run_worker() -> None:
     settings = get_settings()
+    if settings.metrics_enabled:
+        # The worker is its own process, so it serves its own Prometheus endpoint.
+        start_http_server(settings.worker_metrics_port, addr="127.0.0.1")
     redis = Redis.from_url(
         settings.redis_url,
         decode_responses=True,

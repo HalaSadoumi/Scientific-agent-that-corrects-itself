@@ -1,3 +1,4 @@
+import json
 from io import BytesIO
 from urllib.error import HTTPError
 
@@ -10,7 +11,7 @@ from agent.generation import ModelServiceError
 def test_chat_json_reports_provider_http_error(monkeypatch) -> None:
     def reject_request(*args, **kwargs):
         raise HTTPError(
-            "https://generativelanguage.googleapis.com/v1beta",
+            "https://openrouter.ai/api/v1",
             429,
             "Too Many Requests",
             {},
@@ -20,9 +21,109 @@ def test_chat_json_reports_provider_http_error(monkeypatch) -> None:
     monkeypatch.setattr(generation, "urlopen", reject_request)
     with pytest.raises(ModelServiceError, match="HTTP 429: Quota exceeded"):
         generation.chat_json(
-            api_base="https://generativelanguage.googleapis.com/v1beta",
+            api_base="https://openrouter.ai/api/v1",
             api_key="test-key",
             model="test-model",
             system="system",
             user="user",
         )
+
+
+class _FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._data = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._data
+
+
+def test_openrouter_falls_back_to_plain_json_when_schema_unsupported(monkeypatch) -> None:
+    formats = []
+
+    def fake_urlopen(request, timeout):
+        payload = json.loads(request.data)
+        formats.append(payload["response_format"]["type"])
+        if payload["response_format"]["type"] == "json_schema":
+            raise HTTPError(
+                "https://openrouter.ai/api/v1",
+                404,
+                "Not Found",
+                {},
+                BytesIO(b'{"error":{"message":"No endpoints found"}}'),
+            )
+        assert "provider" not in payload
+        content = '```json\n{"verdict": "supported"}\n```'
+        return _FakeResponse(
+            {"model": "google/gemma-4-31b-it:free", "choices": [{"message": {"content": content}}]}
+        )
+
+    monkeypatch.setattr(generation, "urlopen", fake_urlopen)
+    result = generation.chat_json(
+        api_base="https://openrouter.ai/api/v1",
+        api_key="test-key",
+        model="google/gemma-4-31b-it:free",
+        system="system",
+        user="user",
+        response_schema={"type": "object"},
+    )
+    assert formats == ["json_schema", "json_object"]
+    assert result == {"verdict": "supported", "_model_used": "google/gemma-4-31b-it:free"}
+
+
+def test_empty_model_reply_is_retried_then_reported(monkeypatch) -> None:
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(1)
+        return _FakeResponse({"model": "m", "choices": [{"message": {"content": None}}]})
+
+    monkeypatch.setattr(generation, "urlopen", fake_urlopen)
+    with pytest.raises(ModelServiceError, match="empty reply"):
+        generation.chat_json(
+            api_base="https://openrouter.ai/api/v1",
+            api_key="k",
+            model="m",
+            system="s",
+            user="u",
+        )
+    assert len(calls) == 2
+
+
+def test_groq_uses_client_side_fallback_and_hides_qwen_reasoning(monkeypatch) -> None:
+    seen = []
+
+    def fake_urlopen(request, timeout):
+        payload = json.loads(request.data)
+        seen.append((payload["model"], payload["response_format"]["type"]))
+        if payload["model"] == "openai/gpt-oss-120b":
+            raise HTTPError(
+                "https://api.groq.com",
+                429,
+                "Too Many",
+                {"Retry-After": "999"},
+                BytesIO(b'{"error":{"message":"rate limited"}}'),
+            )
+        assert payload.get("reasoning_format") == "hidden"
+        content = '<think>hmm</think>{"verdict": "supported"}'
+        return _FakeResponse(
+            {"model": payload["model"], "choices": [{"message": {"content": content}}]}
+        )
+
+    monkeypatch.setattr(generation, "urlopen", fake_urlopen)
+    result = generation.chat_json(
+        api_base="https://api.groq.com/openai/v1",
+        api_key="k",
+        model="openai/gpt-oss-120b",
+        model_fallbacks=["qwen/qwen3.8-27b"],
+        system="s",
+        user="u",
+        response_schema={"type": "object"},
+    )
+    assert result == {"verdict": "supported", "_model_used": "qwen/qwen3.8-27b"}
+    assert seen == [("openai/gpt-oss-120b", "json_schema"), ("qwen/qwen3.8-27b", "json_schema")]

@@ -268,7 +268,7 @@
     let lastRoute = null;
     const names = {chat:"Chat",history:"History",pipeline:"Pipeline",metrics:"Metrics",graph:"Graph",evidence:"Evidence",policy:"Policy"};
     const get = id => document.getElementById(id);
-    const api = async (url, options={}) => { const response = await fetch(url, options); const data = await response.json(); if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`); return data; };
+    const api = async (url, options={}) => { const response = await fetch(url, options); const text = await response.text(); let data = {}; try { data = text ? JSON.parse(text) : {}; } catch { data = {detail: response.ok ? 'The server sent an unreadable reply.' : `Server error (${response.status}). See the terminal running the API for details.`}; } if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`); return data; };
     const showToast = message => { const toast = get("toast"); toast.textContent = message; toast.classList.add("show"); setTimeout(() => toast.classList.remove("show"), 3600); };
     const sessionUrl = suffix => `/sessions/${encodeURIComponent(sessionId)}${suffix}`;
 

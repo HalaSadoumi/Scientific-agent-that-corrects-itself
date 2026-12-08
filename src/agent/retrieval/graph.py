@@ -39,7 +39,7 @@ def extract_entities(text: str) -> list[str]:
     return list(found.values())
 
 
-def _driver(settings: Any):
+def _driver(settings: Any) -> Any:
     uri = getattr(settings, "neo4j_uri", None)
     if not uri:
         return None
@@ -79,7 +79,7 @@ def _driver(settings: Any):
     try:
         return GraphDatabase.driver(
             uri,
-            auth=(getattr(settings, "neo4j_user", None), getattr(settings, "neo4j_password", None)),
+            auth=(str(settings.neo4j_user), str(settings.neo4j_password)),
             **driver_options,
         )
     except Exception as exc:
@@ -120,49 +120,48 @@ def index_evidence_batch(settings: Any, evidence: list[dict[str, Any]]) -> None:
 
 
 def _write_evidence_batch(tx: Any, evidence: list[dict[str, Any]]) -> None:
-    for item in evidence:
-        _write_evidence(tx, item, extract_entities(item["text"]))
+    """Write a whole document in three UNWIND queries instead of ~3 round trips per chunk.
 
-
-def _write_evidence(tx: Any, evidence: dict[str, Any], entities: list[str]) -> None:
+    Against a remote Aura instance this is the difference between minutes and seconds.
+    """
+    rows = [{**item, "entities": extract_entities(item["text"])} for item in evidence]
     tx.run(
-        """MERGE (c:EvidenceChunk {id: $id})
-           SET c.session_id=$session_id, c.document_id=$document_id, c.filename=$filename,
-               c.page=$page, c.chunk_order=$chunk_order, c.text=$text,
-               c.sha256=$sha256, c.parser=$parser, c.source_tier=$source_tier""",
-        id=evidence["id"],
-        session_id=evidence["session_id"],
-        document_id=evidence["document_id"],
-        filename=evidence["filename"],
-        page=evidence["page"],
-        chunk_order=evidence["chunk_order"],
-        text=evidence["text"],
-        sha256=evidence["sha256"],
-        parser=evidence["parser"],
-        source_tier=evidence["source_tier"],
+        """UNWIND $rows AS row
+           MERGE (c:EvidenceChunk {id: row.id})
+           SET c.session_id=row.session_id, c.document_id=row.document_id,
+               c.filename=row.filename, c.page=row.page, c.chunk_order=row.chunk_order,
+               c.text=row.text, c.sha256=row.sha256, c.parser=row.parser,
+               c.source_tier=row.source_tier""",
+        rows=rows,
     ).consume()
-    if entities:
+    mentions = [{"id": row["id"], "entities": row["entities"]} for row in rows if row["entities"]]
+    if mentions:
         tx.run(
-            """MATCH (c:EvidenceChunk {id: $id})
-               UNWIND $entities AS entity_name
-           MERGE (e:AstroEntity {key: toLower(entity_name)})
-           SET e.name=entity_name
-           MERGE (e)-[:MENTIONED_IN]->(c)""",
-            id=evidence["id"],
-            entities=entities,
+            """UNWIND $mentions AS row
+               MATCH (c:EvidenceChunk {id: row.id})
+               UNWIND row.entities AS entity_name
+               MERGE (e:AstroEntity {key: toLower(entity_name)})
+               SET e.name=entity_name
+               MERGE (e)-[:MENTIONED_IN]->(c)""",
+            mentions=mentions,
         ).consume()
-    if len(entities) > 1:
+    pairs = [
+        {"id": row["id"], "session_id": row["session_id"], "entities": row["entities"]}
+        for row in rows
+        if len(row["entities"]) > 1
+    ]
+    if pairs:
         tx.run(
-            """UNWIND $entities AS left_name
-               UNWIND $entities AS right_name
-               WITH left_name, right_name WHERE toLower(left_name) < toLower(right_name)
+            """UNWIND $pairs AS row
+               UNWIND row.entities AS left_name
+               UNWIND row.entities AS right_name
+               WITH row, left_name, right_name
+               WHERE toLower(left_name) < toLower(right_name)
                MATCH (a:AstroEntity {key: toLower(left_name)})
                MATCH (b:AstroEntity {key: toLower(right_name)})
-               MERGE (a)-[r:CO_OCCURS_WITH {evidence_id: $id}]->(b)
-               SET r.session_id=$session_id""",
-            entities=entities,
-            id=evidence["id"],
-            session_id=evidence["session_id"],
+               MERGE (a)-[r:CO_OCCURS_WITH {evidence_id: row.id}]->(b)
+               SET r.session_id=row.session_id""",
+            pairs=pairs,
         ).consume()
 
 
@@ -193,7 +192,8 @@ def search(settings: Any, session_id: str, query: str, limit: int) -> list[dict[
             if "AstroEntity" not in labels or "EvidenceChunk" not in labels:
                 return []
             if "CO_OCCURS_WITH" not in relationship_types:
-                return session.execute_read(_read_evidence_by_mentions, session_id, terms, limit)
+                rows = session.execute_read(_read_evidence_by_mentions, session_id, terms, limit)
+                return [dict(row) for row in rows]
             result = session.execute_read(_read_evidence, session_id, terms, limit)
             return [dict(row) for row in result]
     except Exception as exc:
@@ -215,7 +215,7 @@ def snapshot(settings: Any, session_id: str, limit: int = 160) -> dict[str, Any]
         }
     try:
         with driver.session(database=getattr(settings, "neo4j_database", "neo4j")) as session:
-            return session.execute_read(_read_snapshot, session_id, limit)
+            return dict(session.execute_read(_read_snapshot, session_id, limit))
     except Exception as exc:
         raise GraphServiceError("Could not read the configured Neo4j graph") from exc
     finally:

@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -52,7 +52,10 @@ class Settings(BaseSettings):
     semantic_weight: float = Field(default=0.5, ge=0.0, le=1.0)
 
     neo4j_uri: str | None = None
-    neo4j_user: str | None = None
+    # Aura's downloaded credentials file calls this NEO4J_USERNAME; accept both names.
+    neo4j_user: str | None = Field(
+        default=None, validation_alias=AliasChoices("neo4j_user", "neo4j_username")
+    )
     neo4j_password: str | None = None
     neo4j_database: str = "neo4j"
 
@@ -62,6 +65,16 @@ class Settings(BaseSettings):
     llm_model_fallbacks: str | None = None
     verification_model: str | None = None
     verification_model_fallbacks: str | None = None
+    # Claims checked per verifier call. Fewer calls save daily requests; smaller
+    # batches stay under per-minute token limits (Groq free tier: 8K tokens/minute).
+    verify_batch_size: int = Field(default=4, ge=1, le=20)
+
+    # MLOps: Prometheus metrics and optional MLflow experiment tracking.
+    metrics_enabled: bool = True
+    worker_metrics_port: int = 9101
+    mlflow_tracking_uri: str | None = None
+    mlflow_experiment: str = "scientific-verification-agent"
+    mlflow_log_answers: bool = False
 
     @field_validator("data_dir")
     @classmethod

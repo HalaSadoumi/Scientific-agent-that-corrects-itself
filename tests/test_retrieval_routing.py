@@ -41,3 +41,21 @@ def test_graph_rejects_a_template_uri_with_a_helpful_error() -> None:
     )
     with pytest.raises(GraphServiceError, match="template hostname"):
         snapshot(settings, "session-id")
+
+
+def test_empty_graph_only_search_falls_back_to_passages(monkeypatch) -> None:
+    from uuid import uuid4
+
+    from agent.api import main
+    from agent.retrieval.routing import Route
+
+    passage = {"document_id": "d", "page": 1, "chunk_order": 0, "text": "stars", "score": 1.0}
+    monkeypatch.setattr(main, "graph_search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "_query_embedding", lambda query: None)
+    monkeypatch.setattr(
+        main,
+        "_catalog",
+        lambda: type("C", (), {"search": lambda self, *a, **k: [dict(passage)]})(),
+    )
+    hits = main._retrieve_uncached(uuid4(), "what are stars?", 3, Route("graph_only", "test"))
+    assert [hit["text"] for hit in hits] == ["stars"]

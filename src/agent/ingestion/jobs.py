@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,9 +13,11 @@ from uuid import UUID
 from agent.config import get_settings
 from agent.ingestion.pipeline import chunk_pages_with_metadata, parse_file
 from agent.retrieval.embeddings import create_embeddings
-from agent.retrieval.graph import graph_enabled, index_evidence_batch
+from agent.retrieval.graph import GraphServiceError, graph_enabled, index_evidence_batch
 from agent.storage.catalog import get_catalog
 from agent.storage.objects import ObjectStore
+
+logger = logging.getLogger(__name__)
 
 
 def process_input_job(payload: dict[str, Any]) -> dict[str, Any]:
@@ -81,24 +84,12 @@ def process_input_job(payload: dict[str, Any]) -> dict[str, Any]:
         ],
     )
     if graph_enabled(settings):
-        index_evidence_batch(
-            settings,
-            [
-                {
-                    "id": f"{document_id}:{piece.page}:{index}",
-                    "session_id": str(session_id),
-                    "document_id": str(document_id),
-                    "filename": payload["filename"],
-                    "page": piece.page,
-                    "chunk_order": index,
-                    "text": piece.text,
-                    "sha256": payload["sha256"],
-                    "parser": parsed.parser,
-                    "source_tier": payload.get("source_tier", "t0_user"),
-                }
-                for index, piece in enumerate(pieces)
-            ],
-        )
+        try:
+            _index_graph(settings, payload, parsed.parser, pieces, document_id, session_id)
+        except GraphServiceError:
+            logger.warning(
+                "Neo4j indexing failed; document kept without graph links", exc_info=True
+            )
     return {
         "document_id": str(document_id),
         "parser": parsed.parser,
@@ -108,3 +99,31 @@ def process_input_job(payload: dict[str, Any]) -> dict[str, Any]:
         "ocr_status": parsed.ocr_status,
         "source_tier": payload.get("source_tier", "t0_user"),
     }
+
+
+def _index_graph(
+    settings: Any,
+    payload: dict[str, Any],
+    parser: str,
+    pieces: Any,
+    document_id: UUID,
+    session_id: UUID,
+) -> None:
+    index_evidence_batch(
+        settings,
+        [
+            {
+                "id": f"{document_id}:{piece.page}:{index}",
+                "session_id": str(session_id),
+                "document_id": str(document_id),
+                "filename": payload["filename"],
+                "page": piece.page,
+                "chunk_order": index,
+                "text": piece.text,
+                "sha256": payload["sha256"],
+                "parser": parser,
+                "source_tier": payload.get("source_tier", "t0_user"),
+            }
+            for index, piece in enumerate(pieces)
+        ],
+    )

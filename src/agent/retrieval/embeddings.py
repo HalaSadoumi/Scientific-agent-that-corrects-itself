@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from functools import lru_cache
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -14,7 +15,7 @@ class EmbeddingServiceError(RuntimeError):
 
 
 @lru_cache(maxsize=2)
-def _local_model(model_name: str):
+def _local_model(model_name: str) -> Any:
     """Load the local astronomy model once per process, only when requested."""
     try:
         from sentence_transformers import SentenceTransformer
@@ -23,6 +24,12 @@ def _local_model(model_name: str):
             "Local embeddings need the optional 'astro-embeddings' dependencies; "
             "install them with `uv sync --extra astro-embeddings`."
         ) from exc
+    try:
+        # Use the cached copy without asking the Hugging Face hub for updates, which
+        # added about a minute per start; download only on first use.
+        return SentenceTransformer(model_name, device="cpu", local_files_only=True)
+    except Exception:
+        pass
     try:
         return SentenceTransformer(model_name, device="cpu")
     except Exception as exc:

@@ -216,6 +216,11 @@ def main() -> None:
             "Defaults to the configured model or keyword-only."
         ),
     )
+    parser.add_argument(
+        "--mlflow",
+        action="store_true",
+        help="Also log each configuration as an MLflow run (needs MLFLOW_TRACKING_URI)",
+    )
     args = parser.parse_args()
     settings = get_settings()
     files = sorted(
@@ -279,6 +284,22 @@ def main() -> None:
     writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]))
     writer.writeheader()
     writer.writerows(rows)
+    if args.mlflow:
+        from agent.mlops.tracking import log_run
+
+        score_keys = (f"recall@{args.k}", f"mrr@{args.k}", f"ndcg@{args.k}")
+        for row in rows:
+            log_run(
+                settings,
+                run_name=f"{row['strategy']}-{row['retrieval_method']}",
+                params={key: value for key, value in row.items() if key not in score_keys},
+                metrics={
+                    # MLflow metric names cannot contain '@'.
+                    **{key.replace("@", "_at_"): float(row[key]) for key in score_keys},
+                    "chunks": float(row["chunks"]),
+                },
+                tags={"kind": "retrieval_benchmark", "qrels": args.qrels.name},
+            )
 
 
 if __name__ == "__main__":

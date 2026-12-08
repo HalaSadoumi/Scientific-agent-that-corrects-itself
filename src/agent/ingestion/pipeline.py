@@ -127,9 +127,9 @@ def parse_file(
             status,
         )
     if suffix == ".pdf":
-        import pymupdf as fitz  # type: ignore[import-untyped]
+        import pymupdf as fitz
 
-        with fitz.open(str(path)) as pdf:
+        with fitz.open(str(path)) as pdf:  # type: ignore[no-untyped-call]
             pages_list: list[ExtractedPage] = []
             ocr_states: list[str] = []
             used_ocr = False
