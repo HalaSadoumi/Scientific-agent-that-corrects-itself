@@ -24,7 +24,7 @@ from agent.ingestion.pipeline import (
     parse_file,
 )
 from agent.mlops import metrics
-from agent.mlops.tracking import answer_metrics, log_run
+from agent.mlops.tracking import answer_metrics, log_answer
 from agent.retrieval.cache import (
     get as get_cached,
 )
@@ -1045,36 +1045,25 @@ def answer(session_id: UUID, request: AnswerRequest) -> AnswerResponse:
     metrics.ROUTER_REWARD.labels(answer_route.action).set(reward)
     now = datetime.now(UTC).isoformat()
     verification_model = ", ".join(sorted(verification_models)) or settings.verification_model
-    audit_id = _catalog().add_audit(
-        session_id,
-        "answer_verified",
-        {
-            "question": request.question,
-            "generation_model": generation_model,
-            "verification_model": verification_model,
-            "retrieval_method": answer_route.method,
-            "route_state": answer_route.state,
-            "route_action": answer_route.action,
-            "independent_verification": independent,
-            "segments": [segment.model_dump() for segment in checked],
-            "sources": sources,
-        },
-        now,
-    )
+    audit_details: dict[str, Any] = {
+        "question": request.question,
+        "generation_model": generation_model,
+        "verification_model": verification_model,
+        "retrieval_method": answer_route.method,
+        "route_state": answer_route.state,
+        "route_action": answer_route.action,
+        "independent_verification": independent,
+        "segments": [segment.model_dump() for segment in checked],
+        "sources": sources,
+    }
+    audit_id = _catalog().add_audit(session_id, "answer_verified", audit_details, now)
     if getattr(settings, "mlflow_log_answers", False):
-        log_run(
+        log_answer(
             settings,
-            run_name="answer",
-            params={
-                "generation_model": generation_model,
-                "verification_model": verification_model,
-                "retrieval_method": answer_route.method,
-                "route_action": answer_route.action,
-                "include_scholarly": request.include_scholarly,
-                "embedding_backend": selected_backend(settings),
-            },
-            metrics={**scores, "router_reward": reward, "sources": float(len(sources))},
-            tags={"kind": "online_answer", "audit_log_id": str(audit_id)},
+            audit_details,
+            audit_log_id=str(audit_id),
+            created_at=now,
+            extra_metrics={"router_reward": reward},
         )
     return AnswerResponse(
         session_id=session_id,

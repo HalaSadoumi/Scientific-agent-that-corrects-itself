@@ -67,7 +67,7 @@ uv sync --extra mlops
 docker compose --profile mlops up -d mlflow prometheus grafana
 ```
 
-- MLflow UI: http://127.0.0.1:5000. Log retrieval benchmarks with `uv run python -m agent.retrieval.benchmark --documents benchmarks/corpus --qrels benchmarks/qrels.jsonl --mlflow`. Set `MLFLOW_LOG_ANSWERS=true` to also log one run per `/answer` (models, route, verdict counts, supported/flag ratio; no question or evidence text).
+- MLflow UI: http://127.0.0.1:5000. Log retrieval benchmarks with `uv run python -m agent.retrieval.benchmark --documents benchmarks/corpus --qrels benchmarks/qrels.jsonl --mlflow`. With `MLFLOW_LOG_ANSWERS=true`, every `/answer` is logged as a run with its models, route, verdict counts and supported/flag ratio, plus a `verification_report.md` artifact listing each claim, its verdict and the verifier's notes (evidence passages are not uploaded). Copy answers already in the audit log into MLflow, without any model calls, with `uv run python -m agent.mlops.backfill`.
 - Prometheus: http://127.0.0.1:9090 (scrapes the API and worker running on the host).
 - Grafana: http://127.0.0.1:3000 (login from `GRAFANA_ADMIN_USER`/`GRAFANA_ADMIN_PASSWORD`), dashboard "Agent overview" is provisioned automatically.
 
