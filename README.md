@@ -1,6 +1,6 @@
 # Scientific Verification Agent
 
-This repository implements a configurable evidence pipeline: **input → ingestion → retrieval → answer drafting → separate claim checks → audit record**. See [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md) for a detailed explanation of every project area and setting.
+The scientific verification agent turns uploaded documents into cited answers. Users can verify each claim and correct flagged statements while retaining an audit trail. See [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md) for a detailed explanation of every project area and setting.
 
 ## What works now
 
@@ -12,12 +12,14 @@ This repository implements a configurable evidence pipeline: **input → ingesti
 - Plan focused query clauses, rerank by query coverage and caller-supplied source tier, and briefly cache session searches.
 - Select SQLite/local files for development or Postgres/pgvector plus Garage S3-compatible object storage for a service-backed setup.
 - Queue larger uploads through Redis Streams, run a worker with up to three attempts, and poll job status.
-- Search arXiv abstracts and generate answers through a configured OpenAI-compatible model endpoint. The default example uses free Qwen models through OpenRouter. Each claim is checked through a separately named verification model and a second retrieval pass. Generated citations are restricted to retrieved sources, and the result is saved to the audit log.
-- Use the answer panel in the interface to see per-claim verdicts, draft citations, verification evidence, and notes.
+- Ask a question in Chat. The initial response is a prose draft with numbered citations. Select a number to read the source passage. Search arXiv is optional.
+- Select **Verify claims** to separate compound statements into individual assertions. Each claim links back to its draft sentence. A different model checks the evidence and the strength of each conclusion. An overstatement is flagged for correction. Unverified means no independent decision was available. Uncertain means the evidence is ambiguous.
+- Select a highlighted claim to see the evidence, verifier note and citation review. Each attached passage receives a separate assessment. For supported claims, the app automatically replaces unsuitable references with checked passages from independent retrieval. It checks numerical coverage and displays excerpts taken directly from the source. If no passage qualifies, the citation stays off the answer and the review explains the gap. The original draft retains its references.
+- Select **Correct unsupported claims** when an answer contains unsupported or contradicted statements. The application independently checks replacements and rechecks downstream claims in dependency order. It omits unsupported repairs, keeps unaffected claims, and retains the previous version if independent checking fails. Use **Compare versions** to inspect the edits.
 
 API details are available at `/docs` when the server is running.
 
-For manual ingestion and retrieval checks, open `http://127.0.0.1:8000/`. The dashboard has Chat, History, Pipeline, Metrics, Graph, Evidence, and Policy views. It keeps a session ID in the browser, uploads files through the same API endpoint, and shows answer claims with citations and verifier verdicts. The History view lists every saved verified answer for the current session; the catalog and session ID persist across API restarts.
+For manual ingestion and retrieval checks, open `http://127.0.0.1:8000/`. The dashboard has Chat, History, Pipeline, Metrics, Graph, Evidence, and Policy views. It keeps a session ID in the browser, uploads files through the same API endpoint, and shows answer claims with citations and verifier verdicts. History shows the latest version of each answer and links to earlier versions. Regeneration starts a separate draft. Older records remain readable. Regenerate a legacy answer to use the new correction workflow.
 
 ## Local setup
 
@@ -108,7 +110,19 @@ curl.exe -X POST "http://127.0.0.1:8000/sessions/$session/input-jobs" `
 
 The queued response returns a job ID. Poll `GET /sessions/{session_id}/input-jobs/{job_id}` until the status is `completed` or `failed`.
 
-Search ingested passages with `GET /sessions/{session_id}/retrieve?q=stellar%20mass&limit=5`. Search public scholarly metadata with `GET /scholar/search?q=stellar%20mass`. Generate and verify a response with `POST /sessions/{session_id}/answer` and JSON such as `{"question":"What is the measured mass?","include_scholarly":false}`. Answer generation requires an LLM endpoint, an answer model, and a different `VERIFICATION_MODEL`.
+Search ingested passages with `GET /sessions/{session_id}/retrieve?q=stellar%20mass&limit=5`. Search public scholarly metadata with `GET /scholar/search?q=stellar%20mass`. For interactive review, use the following endpoints under `/sessions/{session_id}`.
+
+| Request | Result |
+| --- | --- |
+| `POST /draft` with `{"question":"What is the measured mass?","include_scholarly":false}` | Saves a draft with sentence IDs, dependencies and citations |
+| `POST /answers/{audit_id}/verify` using the draft ID | Returns the checked answer and its new audit ID |
+| `POST /answers/{audit_id}/correct` using the checked ID | Returns the corrected answer, changes and rechecks |
+| `GET /history` | Lists one entry per answer, including version references |
+| `GET /audit/{audit_id}` | Reads the immutable snapshot for that session and version |
+
+Verified segments store `origin_id`, `original_citations`, `citation_checks`, `citation_action`, `overstated` and the current `citations`. The verifier's evidence is kept separately in `verification_citations`. Passage checks and the factual verdict use the same independent model request. Splitting uses a separate model call for likely compound sentences. The verifier must differ from the models that wrote, split or corrected the claim. Semantic splitting and interpretation remain model judgments. The numerical check compares reported values literally and does not convert units.
+
+Verification and correction read their input from the stored audit record. Repeating a completed transition returns its existing result. A correction without flagged claims returns HTTP 409. `POST /answer` still supports clients that want a draft and independent verification in a single call.
 
 Uploads accept an optional multipart `source_tier` (`t0_user`, `t1_scholarly`, `t2_reference`, or `t3_web`; default `t0_user`). This label is caller-provided and is not independently verified. Chunks retain page-relative character offsets and a coarse content kind; DOCX and detectable PDF tables are indexed with row/cell separators. OCR can extract words from embedded PDF figure images when Tesseract is available, but does not interpret chart geometry or visual meaning.
 

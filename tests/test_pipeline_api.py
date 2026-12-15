@@ -326,6 +326,10 @@ def test_answer_checks_generated_citations_and_records_audit(tmp_path, monkeypat
                     "verdict": "supported",
                     "citations": [citation],
                     "notes": "Matches the passage.",
+                    "overstated": False,
+                    "citation_checks": [
+                        {"id": citation, "status": "supports", "quote": "16 solar masses"}
+                    ],
                 }
             ],
         }
@@ -465,7 +469,9 @@ def test_rejects_self_checks_and_retries_only_missing_claims(tmp_path, monkeypat
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     client = TestClient(app)
     path = f"/sessions/{uuid4()}"
-    upload = client.post(path + "/inputs", files={"files": ("paper.txt", b"Jupiter data.")})
+    upload = client.post(
+        path + "/inputs", files={"files": ("paper.txt", b"Jupiter data. 0 1 2 3 4 5.")}
+    )
     citation = upload.json()["documents"][0]["id"] + ":1:0"
     calls = []
 
@@ -492,6 +498,10 @@ def test_rejects_self_checks_and_retries_only_missing_claims(tmp_path, monkeypat
                     "verdict": "uncertain" if key == "c4" else "supported",
                     "citations": [citation, "fake"],
                     "notes": "Checked.",
+                    "overstated": False,
+                    "citation_checks": [
+                        {"id": citation, "status": "supports", "quote": "Jupiter data"}
+                    ],
                 }
                 for key in [*ids, "c5"]
             ],

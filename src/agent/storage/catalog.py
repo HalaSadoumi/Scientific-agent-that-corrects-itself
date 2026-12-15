@@ -93,12 +93,18 @@ class Catalog:
             )
 
     def add_audit(
-        self, session_id: UUID, event: str, details: dict[str, Any], created_at: str
+        self,
+        session_id: UUID,
+        event: str,
+        details: dict[str, Any],
+        created_at: str,
+        *,
+        audit_id: UUID | None = None,
     ) -> UUID:
-        audit_id = uuid4()
+        audit_id = audit_id or uuid4()
         with self.connect() as db:
             db.execute(
-                "INSERT INTO audit_log VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO audit_log VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
                 (str(audit_id), str(session_id), event, json.dumps(details), created_at),
             )
         return audit_id
@@ -120,9 +126,15 @@ class Catalog:
     def list_answer_history(
         self, session_id: UUID, limit: int | None = None
     ) -> list[dict[str, Any]]:
-        query = """SELECT id, details, created_at FROM audit_log
-                   WHERE session_id = ? AND event = 'answer_verified'
-                   ORDER BY created_at DESC"""
+        query = """SELECT id, details, created_at FROM (
+                    SELECT id, details, created_at, ROW_NUMBER() OVER (
+                        PARTITION BY COALESCE(
+                            json_extract(details, '$.versions[0].audit_log_id'), id)
+                        ORDER BY created_at DESC
+                    ) AS revision
+                    FROM audit_log WHERE session_id = ?
+                    AND event IN ('answer_drafted','answer_verified','answer_corrected')
+                   ) AS answers WHERE revision = 1 ORDER BY created_at DESC"""
         parameters: tuple[Any, ...] = (str(session_id),)
         if limit is not None:
             query += " LIMIT ?"
@@ -396,12 +408,19 @@ class PostgresCatalog:
             )
 
     def add_audit(
-        self, session_id: UUID, event: str, details: dict[str, Any], created_at: str
+        self,
+        session_id: UUID,
+        event: str,
+        details: dict[str, Any],
+        created_at: str,
+        *,
+        audit_id: UUID | None = None,
     ) -> UUID:
-        audit_id = uuid4()
+        audit_id = audit_id or uuid4()
         with self.connect() as db:
             db.execute(
-                "INSERT INTO audit_log VALUES (%s, %s, %s, %s::jsonb, %s)",
+                "INSERT INTO audit_log VALUES (%s, %s, %s, %s::jsonb, %s) "
+                "ON CONFLICT(id) DO NOTHING",
                 (audit_id, session_id, event, json.dumps(details), created_at),
             )
         return audit_id
@@ -418,9 +437,14 @@ class PostgresCatalog:
     def list_answer_history(
         self, session_id: UUID, limit: int | None = None
     ) -> list[dict[str, Any]]:
-        query = """SELECT id, details, created_at FROM audit_log
-                   WHERE session_id = %s AND event = 'answer_verified'
-                   ORDER BY created_at DESC"""
+        query = """SELECT id, details, created_at FROM (
+                    SELECT id, details, created_at, ROW_NUMBER() OVER (
+                        PARTITION BY COALESCE(details->'versions'->0->>'audit_log_id', id::text)
+                        ORDER BY created_at DESC
+                    ) AS revision
+                    FROM audit_log WHERE session_id = %s
+                    AND event IN ('answer_drafted','answer_verified','answer_corrected')
+                   ) AS answers WHERE revision = 1 ORDER BY created_at DESC"""
         parameters: tuple[Any, ...] = (session_id,)
         if limit is not None:
             query += " LIMIT %s"
