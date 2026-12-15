@@ -74,7 +74,16 @@
     .verdict.contradicted,.verdict.unsupported { color:var(--red); }
     .claim-text { margin:0 0 7px!important; }
     .claim-meta { padding-top:7px; border-top:1px solid #edf0f5; color:#788397; font-size:10px; overflow-wrap:anywhere; }
-    .claim-meta strong { color:#536178; }
+    .claim-meta strong { display:block; margin:6px 0 3px; color:#536178; }
+    .claim-meta { font-size:12px; color:#485975; line-height:1.55; }
+    .claim-top { flex-wrap:wrap; }
+    .verification-status { font-size:11px; color:#50617c; overflow-wrap:anywhere; }
+    .claim-meta .passage > summary { cursor:pointer; color:var(--blue); list-style:none; }
+    .passage > summary::before { content:"▸ "; }
+    .passage[open] > summary::before { content:"▾ "; }
+    .passage p { background:white; padding:10px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; }
+    .claim.unverified { border-left-color:#73829c; }
+    .verdict.unverified { color:#52627d; }
     .answer-meta { margin-top:9px; color:#8893a5; font-size:10px; }
     .history-list { display:grid; gap:12px; }
     .history-entry summary { cursor:pointer; list-style:none; }
@@ -282,9 +291,12 @@
       if (view === "graph") refreshGraph();
       if (view === "policy") refreshPolicy();
     }
-    function setSession(id) {
+    function setSession(id, remember=true) {
       sessionId = id;
-      localStorage.setItem(SESSION_KEY, id);
+      if (remember) {
+        localStorage.setItem(SESSION_KEY, id);
+        if (location.search) history.replaceState(null, "", location.pathname);
+      }
       get("session-label").textContent = `Session ${id.slice(0,8)}…`;
       get("side-session").textContent = id;
       get("chat-log").replaceChildren();
@@ -367,12 +379,66 @@
       get("graph-canvas").innerHTML=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Astronomy entity graph">${edges}${nodes}</svg>`;
       get("graph-status").textContent=`Showing ${entities.length} session entities and ${relationships.length} evidence-linked co-occurrence relationships. A co-occurrence is not proof of causation.`;
     }
-    function citationLabel(id,sources) { const source=sources[id]||{}; const label=source.filename?`${source.filename}, page ${source.page}`:(source.title||id); return source.url&&source.url.startsWith("https://")?`<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`:escapeHtml(label); }
+    function renderEvidence(ids, sources) {
+      return ids.map(id => {
+        const source = sources[id] || {};
+        const chunk = source.chunk_order ?? Number(id.split(":").pop());
+        const label = source.filename
+          ? `${source.filename} · Page ${source.page} · Chunk ${chunk}`
+          : source.title || id;
+        const link = source.url?.startsWith("https://")
+          ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">Open paper ↗</a>`
+          : "";
+        const path = source.document_id && !source.text && Number.isInteger(chunk)
+          ? sessionUrl(`/documents/${encodeURIComponent(source.document_id)}/chunks/${chunk}`)
+          : "";
+        return `<details class="passage" data-path="${escapeHtml(path)}">
+          <summary>${escapeHtml(label)}</summary>
+          <p>${escapeHtml(source.text || (path ? "Loading passage…" : "Passage unavailable in this record."))}</p>
+          ${link}
+        </details>`;
+      }).join("") || "None";
+    }
+    // Older audits store the original chunk ID without a passage snapshot.
+    document.addEventListener("toggle", async event => {
+      const details = event.target;
+      if (!details.open || !details.matches("details.passage") || !details.dataset.path) return;
+      const path = details.dataset.path;
+      delete details.dataset.path;
+      const target = details.querySelector("p");
+      try {
+        target.textContent = (await api(path)).text;
+      } catch (error) {
+        target.textContent = error.message;
+        details.dataset.path = path;
+      }
+    }, true);
     function renderHits(hits,container) {
       container.innerHTML=hits.length?hits.map(hit=>`<article class="hit-card"><b>${escapeHtml(hit.filename)}</b><span class="badge">${escapeHtml(hit.source_tier)}</span><span class="badge">Page ${hit.page}</span><span class="badge">Chunk ${hit.chunk_order}</span><p>${escapeHtml(hit.text)}</p></article>`).join(""):'<div class="empty">No matching passages. Upload a source or adjust the query.</div>';
     }
-    function renderClaims(segments,sources) {
-      return segments.map(segment=>`<article class="claim ${escapeHtml(segment.verdict)}"><div class="claim-top"><span class="verdict ${escapeHtml(segment.verdict)}">${escapeHtml(segment.verdict)}</span></div><p class="claim-text">${escapeHtml(segment.text)}</p><div class="claim-meta"><strong>Draft sources:</strong> ${segment.citations.map(id=>citationLabel(id,sources)).join(" · ")||"None"}<br><strong>Verifier evidence:</strong> ${segment.verification_citations.map(id=>citationLabel(id,sources)).join(" · ")||"None"}<br><strong>Verifier note:</strong> ${escapeHtml(segment.verification_notes||"No note supplied")}</div></article>`).join("");
+    function renderClaims(segments, sources) {
+      return segments.map(segment => {
+        const attempts = segment.verification_attempts || [];
+        const legacySelfCheck = segment.verification_notes?.startsWith("[Not independent:");
+        let status = legacySelfCheck ? "Same model · original verdict" : "";
+        if (segment.independent_verification === false) status = "Independent check unavailable";
+        if (segment.independent_verification === true) {
+          status = `Independent · ${segment.verification_model}`;
+        }
+        if (attempts.length > 1) status += ` · ${attempts.length} attempts`;
+        const verdict = escapeHtml(segment.verdict);
+        return `<article class="claim ${verdict}">
+          <div class="claim-top"><span class="verdict ${verdict}">${verdict}</span>
+            <span class="verification-status">${escapeHtml(status)}</span>
+          </div>
+          <p class="claim-text">${escapeHtml(segment.text)}</p>
+          <div class="claim-meta">
+            <strong>Draft sources</strong> ${renderEvidence(segment.citations, sources)}
+            <strong>Verifier evidence</strong> ${renderEvidence(segment.verification_citations, sources)}
+            <strong>Verifier note</strong> ${escapeHtml(segment.verification_notes || "No note supplied")}
+          </div>
+        </article>`;
+      }).join("");
     }
     async function refreshHistory() {
       const list=get("query-history-list");
@@ -397,7 +463,7 @@
     function renderAnswer(data) {
       const block=document.createElement("div");block.className="assistant-block";
       const claims=renderClaims(data.segments,data.sources);
-      block.innerHTML=`<div class="assistant-mark">✦</div><div class="answer-card"><p>Here is an evidence-based response. Review the claim verdicts and source passages below.</p>${claims}<div class="answer-meta">Draft: ${escapeHtml(data.generation_model)} · Verifier: ${escapeHtml(data.verification_model)} · <a href="${sessionUrl(`/audit/${encodeURIComponent(data.audit_log_id)}`)}" target="_blank" rel="noopener noreferrer">Open audit record</a></div></div>`;
+      block.innerHTML=`<div class="assistant-mark">✦</div><div class="answer-card"><p>Expand a citation to see the passage behind each claim.</p>${claims}<div class="answer-meta">Draft: ${escapeHtml(data.generation_model)} · Verifier: ${escapeHtml(data.verification_model)} · <a href="${sessionUrl(`/audit/${encodeURIComponent(data.audit_log_id)}`)}" target="_blank" rel="noopener noreferrer">Open audit record</a></div></div>`;
       get("chat-log").append(block);get("welcome").hidden=true;
     }
 
@@ -424,7 +490,13 @@
       finally{button.disabled=false}
     });
     get("evidence-form").addEventListener("submit",async event=>{event.preventDefault();const query=get("evidence-query").value.trim();if(!query)return;get("evidence-status").textContent="Searching text, vector, and graph evidence…";try{const data=await retrieve(query);const graph=await api(sessionUrl(`/graph/search?q=${encodeURIComponent(query)}&limit=6`));renderHits(graph.hits,get("graph-evidence-results"));get("evidence-status").className="status ok";get("evidence-status").textContent=`Text/vector: ${data.hits.length} · Graph: ${graph.hits.length} · Route: ${data.retrieval_method} — ${data.route_reason}`;}catch(error){get("evidence-status").className="status error";get("evidence-status").textContent=error.message;}});
-    setSession(sessionId);
+    const linkedSession = new URLSearchParams(location.search).get("session");
+    if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(linkedSession)) {
+      setSession(linkedSession, false);
+      activate("history");
+    } else {
+      setSession(sessionId);
+    }
   </script>
 </body>
 </html>

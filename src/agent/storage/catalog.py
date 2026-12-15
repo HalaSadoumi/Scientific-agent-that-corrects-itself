@@ -74,6 +74,17 @@ class Catalog:
                     "ALTER TABLE documents ADD COLUMN source_tier TEXT NOT NULL DEFAULT 't0_user'"
                 )
 
+    def get_chunk(
+        self, session_id: UUID, document_id: UUID, chunk_order: int
+    ) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT page, chunk_order, text FROM chunks
+                   WHERE session_id = ? AND document_id = ? AND chunk_order = ?""",
+                (str(session_id), str(document_id), chunk_order),
+            ).fetchone()
+        return dict(row) if row else None
+
     def add_prompt(self, session_id: UUID, text: str, created_at: str) -> None:
         with self.connect() as db:
             db.execute(
@@ -365,6 +376,17 @@ class PostgresCatalog:
             row_factory=self._dict_row,
             connect_timeout=5,
         )
+
+    def get_chunk(
+        self, session_id: UUID, document_id: UUID, chunk_order: int
+    ) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT page, chunk_order, text FROM chunks
+                   WHERE session_id = %s AND document_id = %s AND chunk_order = %s""",
+                (session_id, document_id, chunk_order),
+            ).fetchone()
+        return dict(row) if row else None
 
     def add_prompt(self, session_id: UUID, text: str, created_at: str) -> None:
         with self.connect() as db:

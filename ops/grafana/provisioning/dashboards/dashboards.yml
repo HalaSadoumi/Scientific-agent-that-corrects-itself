@@ -3,5 +3,7 @@ providers:
   - name: agent
     folder: Scientific Verification Agent
     type: file
+    # Poll for changes on Docker Desktop bind mounts.
+    updateIntervalSeconds: 30
     options:
       path: /var/lib/grafana/dashboards

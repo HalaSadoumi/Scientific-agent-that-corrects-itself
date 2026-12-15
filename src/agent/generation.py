@@ -222,6 +222,8 @@ def _chat_json_once(
         raise ModelServiceError(
             f"The language model returned JSON {type(result).__name__}, expected an object"
         )
-    if body.get("model"):
-        result["_model_used"] = str(body["model"])
+    # Identity comes exclusively from the provider envelope, never generated JSON.
+    result.pop("_model_used", None)
+    if isinstance(body.get("model"), str) and body["model"].strip():
+        result["_model_used"] = body["model"].strip()
     return result

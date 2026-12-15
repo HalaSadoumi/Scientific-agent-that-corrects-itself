@@ -14,6 +14,20 @@ scrape_configs:
     static_configs:
       - targets: ["host.docker.internal:9101"]
 
+  - job_name: garage
+    authorization:
+      credentials_file: /etc/prometheus/garage-token
+    static_configs:
+      - targets: ["garage:3903"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "redis_stream_group_consumer_.*"
+        action: drop
+
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]

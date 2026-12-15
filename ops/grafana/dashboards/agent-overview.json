@@ -1,11 +1,18 @@
 {
   "uid": "agent-overview",
   "title": "Agent overview",
+  "links": [
+    {
+      "title": "Garage and Redis",
+      "type": "link",
+      "url": "/d/agent-infrastructure/garage-and-redis"
+    }
+  ],
   "schemaVersion": 39,
-  "version": 1,
-  "refresh": "30s",
+  "version": 2,
+  "refresh": "15s",
   "time": {
-    "from": "now-24h",
+    "from": "now-30m",
     "to": "now"
   },
   "tags": [
@@ -16,7 +23,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Answers (24h)",
+      "title": "Answers since API start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -36,14 +43,21 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(agent_answers_total[24h]))"
+          "expr": "sum(agent_answers_total) or (0 * sum(up{job=\"agent-api\"} == 1))",
+          "instant": true,
+          "range": false
         }
-      ]
+      ],
+      "options": {
+        "graphMode": "none",
+        "textMode": "value"
+      }
     },
     {
       "id": 2,
       "type": "stat",
-      "title": "Supported claim share (24h)",
+      "title": "Supported claims since API start",
+      "description": "Share among claims with a verdict. Unverified claims are excluded.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -56,21 +70,29 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "No claims yet"
         },
         "overrides": []
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(agent_claim_verdicts_total{verdict=\"supported\"}[24h])) / clamp_min(sum(increase(agent_claim_verdicts_total[24h])), 1)"
+          "expr": "(sum(agent_claim_verdicts_total{verdict=\"supported\"}) or (0 * sum(up{job=\"agent-api\"} == 1))) / (sum(agent_claim_verdicts_total{verdict!=\"unverified\"}) > 0)",
+          "instant": true,
+          "range": false
         }
-      ]
+      ],
+      "options": {
+        "graphMode": "none",
+        "textMode": "value"
+      }
     },
     {
       "id": 3,
       "type": "stat",
-      "title": "LLM errors (24h)",
+      "title": "LLM errors since API start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -90,14 +112,20 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(agent_llm_errors_total[24h]))"
+          "expr": "sum(agent_llm_errors_total) or (0 * sum(up{job=\"agent-api\"} == 1))",
+          "instant": true,
+          "range": false
         }
-      ]
+      ],
+      "options": {
+        "graphMode": "none",
+        "textMode": "value"
+      }
     },
     {
       "id": 4,
       "type": "stat",
-      "title": "Documents ingested (24h)",
+      "title": "Documents since startup",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -117,14 +145,21 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(agent_documents_ingested_total[24h]))"
+          "expr": "sum(agent_documents_ingested_total) or (0 * sum(up{job=~\"agent-api|agent-worker\"} == 1))",
+          "instant": true,
+          "range": false
         }
-      ]
+      ],
+      "options": {
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "Direct uploads count from API startup. Queued uploads count from worker startup."
     },
     {
       "id": 5,
-      "type": "timeseries",
-      "title": "Claim verdicts per hour",
+      "type": "bargauge",
+      "title": "Claim verdicts since API start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -138,26 +173,98 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": {
-            "stacking": {
-              "mode": "normal"
-            }
-          }
+          "min": 0,
+          "decimals": 0,
+          "noValue": "No claims yet"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "supported"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "uncertain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "contradicted"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unsupported"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (verdict) (increase(agent_claim_verdicts_total[1h]))",
-          "legendFormat": "{{verdict}}"
+          "expr": "sum by (verdict) (agent_claim_verdicts_total)",
+          "legendFormat": "{{verdict}}",
+          "instant": true,
+          "range": false
         }
-      ]
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
     },
     {
       "id": 6,
       "type": "timeseries",
-      "title": "Answer supported ratio (p50 / p10)",
+      "title": "Mean supported share per answer",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -174,28 +281,37 @@
           "custom": {
             "stacking": {
               "mode": "none"
-            }
-          }
+            },
+            "showPoints": "auto"
+          },
+          "min": 0,
+          "max": 1,
+          "decimals": 2,
+          "noValue": "No answers yet"
         },
         "overrides": []
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(agent_answer_supported_ratio_bucket[1h])))",
-          "legendFormat": "p50"
-        },
-        {
-          "refId": "B",
-          "expr": "histogram_quantile(0.1, sum by (le) (rate(agent_answer_supported_ratio_bucket[1h])))",
-          "legendFormat": "p10"
+          "expr": "sum(agent_answer_supported_ratio_sum) / (sum(agent_answer_supported_ratio_count) > 0)",
+          "legendFormat": "Since API start"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 7,
       "type": "timeseries",
-      "title": "LLM latency p95",
+      "title": "LLM latency p95 since API start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -212,7 +328,8 @@
           "custom": {
             "stacking": {
               "mode": "none"
-            }
+            },
+            "showPoints": "auto"
           }
         },
         "overrides": []
@@ -220,15 +337,24 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, role, model) (rate(agent_llm_request_seconds_bucket[5m])))",
-          "legendFormat": "{{role}} {{model}}"
+          "expr": "histogram_quantile(0.95, sum by (le, role) (agent_llm_request_seconds_bucket))",
+          "legendFormat": "{{role}}"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Retrieval latency p95 by route",
+      "title": "Retrieval latency p95 since API start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -245,7 +371,8 @@
           "custom": {
             "stacking": {
               "mode": "none"
-            }
+            },
+            "showPoints": "auto"
           }
         },
         "overrides": []
@@ -253,10 +380,19 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, method) (rate(agent_retrieval_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, method) (agent_retrieval_seconds_bucket))",
           "legendFormat": "{{method}}"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 9,
@@ -278,7 +414,8 @@
           "custom": {
             "stacking": {
               "mode": "none"
-            }
+            },
+            "showPoints": "auto"
           }
         },
         "overrides": []
@@ -289,12 +426,21 @@
           "expr": "sum by (route, status) (rate(agent_http_requests_total[5m]))",
           "legendFormat": "{{route}} {{status}}"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 10,
       "type": "timeseries",
-      "title": "API latency p95",
+      "title": "API latency p95 since API start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -311,7 +457,8 @@
           "custom": {
             "stacking": {
               "mode": "none"
-            }
+            },
+            "showPoints": "auto"
           }
         },
         "overrides": []
@@ -319,15 +466,24 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(agent_http_request_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (agent_http_request_seconds_bucket))",
           "legendFormat": "{{route}}"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Retrieval cache hit ratio",
+      "title": "Retrieval cache hit ratio since API start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -344,7 +500,8 @@
           "custom": {
             "stacking": {
               "mode": "none"
-            }
+            },
+            "showPoints": "auto"
           }
         },
         "overrides": []
@@ -352,15 +509,24 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(agent_retrieval_cache_total{result=\"hit\"}[5m])) / clamp_min(sum(rate(agent_retrieval_cache_total[5m])), 1e-9)",
+          "expr": "(sum(agent_retrieval_cache_total{result=\"hit\"}) or (0 * sum(up{job=\"agent-api\"} == 1))) / (sum(agent_retrieval_cache_total) > 0)",
           "legendFormat": "hit ratio"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Ingestion jobs per hour",
+      "title": "Ingestion jobs since worker start",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -377,7 +543,8 @@
           "custom": {
             "stacking": {
               "mode": "normal"
-            }
+            },
+            "showPoints": "auto"
           }
         },
         "overrides": []
@@ -385,10 +552,19 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (outcome) (increase(agent_ingestion_jobs_total[1h]))",
+          "expr": "sum by (outcome) (agent_ingestion_jobs_total) or on() label_replace((0 * sum(up{job=\"agent-worker\"} == 1)), \"outcome\", \"Idle\", \"\", \"\")",
           "legendFormat": "{{outcome}}"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 13,
@@ -410,7 +586,8 @@
           "custom": {
             "stacking": {
               "mode": "none"
-            }
+            },
+            "showPoints": "auto"
           }
         },
         "overrides": []
@@ -421,7 +598,16 @@
           "expr": "agent_router_last_reward",
           "legendFormat": "{{action}}"
         }
-      ]
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     }
   ]
 }

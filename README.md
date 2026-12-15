@@ -56,6 +56,21 @@ uv run python -m agent.ingestion.worker
 
 Postgres initializes its tables and pgvector extension on first use. Garage creates the configured bucket on startup. The single-node Garage setup is for local development and has no data redundancy.
 
+## Manual Windows startup
+
+After `uv sync`, set `OBJECT_STORAGE_BACKEND=s3` for Garage uploads. Set a private
+`GARAGE_METRICS_TOKEN` in `.env`. Compose supplies it to Garage and Prometheus.
+From the project directory run `.\start.ps1` to start Docker Desktop, Garage,
+Redis, the Redis exporter, Prometheus, Grafana, the API and the ingestion worker.
+The scripts use the SQLite catalog by default. If you select PostgreSQL, start
+that database separately.
+
+Open [SATCI](http://127.0.0.1:8000), [Prometheus targets](http://127.0.0.1:9090/targets)
+or [Garage and Redis](http://127.0.0.1:3000/d/agent-infrastructure/garage-and-redis).
+Host process logs are in `data/logs/`. Run `.\stop.ps1` to stop the stack and
+keep its data volumes. The worker gets up to 60 seconds to drain queued jobs.
+If work remains, retry the stop command after it finishes.
+
 ## MLOps: metrics, dashboards, experiment tracking
 
 The API exposes Prometheus metrics at `GET /metrics` (turn off with `METRICS_ENABLED=false`); the worker serves its own on `127.0.0.1:${WORKER_METRICS_PORT:-9101}`. Metrics cover request rate and latency, retrieval latency per route, cache hit ratio, LLM latency and errors per role/model, claim verdicts, answer supported-ratio, router reward, and ingestion job outcomes. Labels never contain questions, filenames, or session IDs.
@@ -68,8 +83,8 @@ docker compose --profile mlops up -d mlflow prometheus grafana
 ```
 
 - MLflow UI: http://127.0.0.1:5000. Log retrieval benchmarks with `uv run python -m agent.retrieval.benchmark --documents benchmarks/corpus --qrels benchmarks/qrels.jsonl --mlflow`. With `MLFLOW_LOG_ANSWERS=true`, every `/answer` is logged as a run with its models, route, verdict counts and supported/flag ratio, plus a `verification_report.md` artifact listing each claim, its verdict and the verifier's notes (evidence passages are not uploaded). Copy answers already in the audit log into MLflow, without any model calls, with `uv run python -m agent.mlops.backfill`.
-- Prometheus: http://127.0.0.1:9090 (scrapes the API and worker running on the host).
-- Grafana: http://127.0.0.1:3000 (login from `GRAFANA_ADMIN_USER`/`GRAFANA_ADMIN_PASSWORD`), dashboard "Agent overview" is provisioned automatically.
+- Prometheus: http://127.0.0.1:9090 (scrapes the API, worker, Garage, Redis exporter and itself).
+- Grafana: http://127.0.0.1:3000 (login from `GRAFANA_ADMIN_USER`/`GRAFANA_ADMIN_PASSWORD`). Both "Agent overview" and "Garage and Redis" are provisioned automatically.
 
 Tracking is best-effort: if MLflow is unreachable the answer or benchmark still completes.
 

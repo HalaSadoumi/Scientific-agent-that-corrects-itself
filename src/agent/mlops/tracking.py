@@ -70,14 +70,14 @@ def log_run(
 
 def answer_metrics(verdicts: Sequence[str]) -> dict[str, float]:
     """Aggregate claim verdicts into the scores tracked for each answer."""
-    total = len(verdicts) or 1
-    names = ("supported", "uncertain", "unsupported", "contradicted")
+    total = len(verdicts) - verdicts.count("unverified")
+    names = ("supported", "uncertain", "unsupported", "contradicted", "unverified")
     counts = {name: list(verdicts).count(name) for name in names}
     return {
         "claims": float(len(verdicts)),
         **{f"{name}_claims": float(count) for name, count in counts.items()},
-        "supported_ratio": counts["supported"] / total,
-        "flag_ratio": (total - counts["supported"]) / total if verdicts else 0.0,
+        "supported_ratio": counts["supported"] / total if total else 0.0,
+        "flag_ratio": (total - counts["supported"]) / total if total else 0.0,
     }
 
 
@@ -145,6 +145,8 @@ def log_answer(
                     {
                         "claim": segment.get("text"),
                         "verdict": segment.get("verdict"),
+                        "independent": segment.get("independent_verification"),
+                        "verifier_model": segment.get("verification_model"),
                         "verifier_notes": segment.get("verification_notes"),
                         "draft_citations": segment.get("citations", []),
                         "verifier_citations": segment.get("verification_citations", []),

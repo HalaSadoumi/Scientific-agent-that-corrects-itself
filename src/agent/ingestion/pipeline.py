@@ -244,9 +244,14 @@ def parse_file(
     )
 
 
-def chunk_pages_with_metadata(
-    pages: tuple[ExtractedPage, ...], size: int, overlap: int
-) -> list[TextChunk]:
+def _make_chunk(page: int, piece: str, start: int) -> TextChunk:
+    is_table = "[TABLE]" in piece or " | " in piece
+    is_equation = bool(re.search(r"(?:[=<>≤≥±×÷∑∫√]|\\(?:frac|sum|int|sqrt))", piece))
+    kind = "table" if is_table else "equation" if is_equation else "paragraph"
+    return TextChunk(page, piece, start, start + len(piece), kind)
+
+
+def _fixed_chunks(pages: tuple[ExtractedPage, ...], size: int, overlap: int) -> list[TextChunk]:
     if size < 100 or overlap < 0 or overlap >= size:
         raise ValueError("chunk size must be at least 100 and overlap must be smaller than size")
     chunks: list[TextChunk] = []
@@ -256,19 +261,26 @@ def chunk_pages_with_metadata(
         while start < len(text):
             end = min(start + size, len(text))
             if end < len(text):
-                boundary = text.rfind(" ", start + size // 2, end)
+                boundary = text.rfind(" ", start, end + 1)
                 if boundary > start:
                     end = boundary
             piece = text[start:end].strip()
             if piece:
-                is_table = "[TABLE]" in piece or " | " in piece
-                is_equation = bool(re.search(r"(?:[=<>≤≥±×÷∑∫√]|\\(?:frac|sum|int|sqrt))", piece))
-                kind = "table" if is_table else "equation" if is_equation else "paragraph"
-                chunks.append(TextChunk(page.number, piece, start, end, kind))
+                chunks.append(_make_chunk(page.number, piece, start))
             if end >= len(text):
                 break
-            start = max(start + 1, end - overlap)
+            next_start = max(start + 1, end - overlap)
+            boundary = text.find(" ", next_start - 1, end + 1)
+            start = boundary + 1 if boundary >= 0 else end
+            if start < len(text) and text[start] == " ":
+                start += 1
     return chunks
+
+
+def chunk_pages_with_metadata(
+    pages: tuple[ExtractedPage, ...], size: int, overlap: int
+) -> list[TextChunk]:
+    return chunk_pages_strategy(pages, size, overlap, "sentence")
 
 
 def chunk_pages(pages: tuple[ExtractedPage, ...], size: int, overlap: int) -> list[tuple[int, str]]:
@@ -283,47 +295,59 @@ def chunk_pages_strategy(
     if strategy not in {"fixed_char", "sentence", "paragraph"}:
         raise ValueError(f"Unknown chunking strategy: {strategy}")
     if strategy == "fixed_char":
-        return chunk_pages_with_metadata(pages, size, overlap)
+        return _fixed_chunks(pages, size, overlap)
     if size < 100 or overlap < 0 or overlap >= size:
         raise ValueError("chunk size must be at least 100 and overlap must be smaller than size")
     chunks: list[TextChunk] = []
     for page in pages:
         text = clean_text(page.text)
-        units = (
-            [part.strip() for part in re.split(r"\n\s*\n+", text) if part.strip()]
-            if strategy == "paragraph"
-            else [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
-        )
-        start = 0
-        packed = ""
-        for unit in units:
-            if len(unit) > size:
-                if packed:
-                    chunks.append(TextChunk(page.number, packed, start, start + len(packed)))
-                    start += len(packed)
-                    packed = ""
-                fallback = chunk_pages_with_metadata(
-                    (ExtractedPage(page.number, unit),), size, overlap
-                )
-                chunks.extend(
-                    TextChunk(
-                        c.page,
-                        c.text,
-                        start + c.start_offset,
-                        start + c.end_offset,
-                        c.kind,
+        if strategy == "sentence":
+            text = " ".join(text.split())
+            boundaries = re.finditer(r"""[.!?]["'”’)]*\s+""", text)
+            starts = [0]
+            for match in boundaries:
+                prefix = text[max(0, match.start() - 6) : match.start()]
+                if re.search(r"\b(?:e\.g|i\.e|et al|Fig|Eq|Dr)$", prefix):
+                    continue
+                starts.append(match.end())
+        else:
+            starts = [0, *(m.end() for m in re.finditer(r"\n\s*\n+", text))]
+
+        # Keep whole trailing sentences for overlap only if the next unit still fits.
+        index = 0
+        while index < len(starts):
+            start = starts[index]
+            stop = index + 1
+            end = starts[stop] if stop < len(starts) else len(text)
+            while stop < len(starts):
+                candidate = starts[stop + 1] if stop + 1 < len(starts) else len(text)
+                if len(text[start:candidate].rstrip()) > size:
+                    break
+                end = candidate
+                stop += 1
+            piece = text[start:end].rstrip()
+            if len(piece) > size:
+                # A single oversized unit still needs bounded, word-aligned windows.
+                for chunk in _fixed_chunks((ExtractedPage(page.number, piece),), size, overlap):
+                    chunks.append(
+                        TextChunk(
+                            page.number,
+                            chunk.text,
+                            start + chunk.start_offset,
+                            start + chunk.end_offset,
+                            chunk.kind,
+                        )
                     )
-                    for c in fallback
-                )
-                start += len(unit)
-                continue
-            candidate = f"{packed}\n\n{unit}" if packed else unit
-            if packed and len(candidate) > size:
-                chunks.append(TextChunk(page.number, packed, start, start + len(packed)))
-                start += max(1, len(packed) - overlap)
-                packed = unit
-            else:
-                packed = candidate
-        if packed:
-            chunks.append(TextChunk(page.number, packed, start, start + len(packed)))
+            elif piece:
+                chunks.append(_make_chunk(page.number, piece, start))
+            if stop == len(starts):
+                break
+            next_end = starts[stop + 1] if stop + 1 < len(starts) else len(text)
+            next_index = stop
+            while next_index > index + 1:
+                previous = starts[next_index - 1]
+                if end - previous > overlap or next_end - previous > size:
+                    break
+                next_index -= 1
+            index = next_index
     return chunks

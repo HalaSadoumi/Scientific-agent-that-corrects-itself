@@ -127,3 +127,14 @@ def test_groq_uses_client_side_fallback_and_hides_qwen_reasoning(monkeypatch) ->
     )
     assert result == {"verdict": "supported", "_model_used": "qwen/qwen3.8-27b"}
     assert seen == [("openai/gpt-oss-120b", "json_schema"), ("qwen/qwen3.8-27b", "json_schema")]
+
+
+def test_generated_json_cannot_supply_model_identity(monkeypatch) -> None:
+    def respond(*args, **kwargs):
+        return _FakeResponse({"choices": [{"message": {"content": '{"_model_used":"fake"}'}}]})
+
+    monkeypatch.setattr(generation, "urlopen", respond)
+    result = generation.chat_json(
+        api_base="http://local.test/v1", api_key=None, model="checker", system="s", user="u"
+    )
+    assert "_model_used" not in result

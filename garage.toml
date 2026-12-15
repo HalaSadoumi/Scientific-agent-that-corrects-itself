@@ -20,4 +20,3 @@ index = "index.html"
 [admin]
 api_bind_addr = "[::]:3903"
 admin_token = "dev-only-admin-token-change-before-sharing"
-metrics_token = "dev-only-metrics-token-change-before-sharing"

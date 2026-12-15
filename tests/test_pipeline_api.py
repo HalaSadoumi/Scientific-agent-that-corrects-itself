@@ -75,7 +75,12 @@ def test_image_ocr_uses_explicit_tesseract_path(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(pipeline.subprocess, "run", fake_run)
     parsed = pipeline.parse_file(
-        path, path.name, 1200, 100, ocr_enabled=True, ocr_language="eng",
+        path,
+        path.name,
+        1200,
+        100,
+        ocr_enabled=True,
+        ocr_language="eng",
         tesseract_cmd=str(tesseract_path),
     )
     assert called["command"][0].endswith("tesseract.exe")
@@ -303,16 +308,18 @@ def test_answer_checks_generated_citations_and_records_audit(tmp_path, monkeypat
         models_called.append(model)
         if model == "writer":
             return {
+                "_model_used": model,
                 "segments": [
                     {
                         "text": "Betelgeuse has about 16 solar masses.",
                         "citations": [citation, "made-up-source"],
                     }
-                ]
+                ],
             }
         claims = json.loads(kwargs["user"])["claims"]
         assert len(claims) == 1
         return {
+            "_model_used": model,
             "results": [
                 {
                     "id": claims[0]["id"],
@@ -320,7 +327,7 @@ def test_answer_checks_generated_citations_and_records_audit(tmp_path, monkeypat
                     "citations": [citation],
                     "notes": "Matches the passage.",
                 }
-            ]
+            ],
         }
 
     monkeypatch.setattr(main, "chat_json", fake_chat_json)
@@ -333,6 +340,13 @@ def test_answer_checks_generated_citations_and_records_audit(tmp_path, monkeypat
     assert segment["citations"] == [citation]
     assert segment["verdict"] == "supported"
     assert models_called == ["writer", "checker"]
+    assert segment["independent_verification"] is True
+    source = response.json()["sources"][citation]
+    assert source["chunk_order"] == 0
+    assert "16 solar masses" in source["text"]
+    path = f"/documents/{document_id}/chunks/0"
+    assert client.get(f"/sessions/{session}{path}").json()["text"] == source["text"]
+    assert client.get(f"/sessions/{uuid4()}{path}").status_code == 404
     audit_id = response.json()["audit_log_id"]
     audit = client.get(f"/sessions/{session}/audit/{audit_id}")
     assert audit.status_code == 200
@@ -381,9 +395,7 @@ def test_history_returns_all_saved_answers_by_default(tmp_path, monkeypatch) -> 
         )
 
     response = TestClient(app).get(f"/sessions/{session}/history")
-    limited_response = TestClient(app).get(
-        f"/sessions/{session}/history", params={"limit": 1}
-    )
+    limited_response = TestClient(app).get(f"/sessions/{session}/history", params={"limit": 1})
 
     assert response.status_code == 200
     assert len(response.json()["items"]) == 55
@@ -431,3 +443,89 @@ def test_retried_document_insert_is_idempotent(tmp_path) -> None:
 
     hits = catalog.search(session_id, "duplicate passage", 5)
     assert len(hits) == 1
+
+
+def test_rejects_self_checks_and_retries_only_missing_claims(tmp_path, monkeypatch) -> None:
+    settings = main.get_settings().model_copy(
+        update={
+            "data_dir": str(tmp_path),
+            "storage_backend": "sqlite",
+            "neo4j_uri": None,
+            "embedding_backend": "none",
+            "object_storage_backend": "local",
+            "llm_model": "writer",
+            "verification_model": "checker",
+            "llm_api_base": "http://local.test",
+            "llm_api_key": "test",
+            "verification_model_fallbacks": "family/actual,openrouter/free",
+            "verify_batch_size": 4,
+            "mlflow_log_answers": False,
+        }
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    client = TestClient(app)
+    path = f"/sessions/{uuid4()}"
+    upload = client.post(path + "/inputs", files={"files": ("paper.txt", b"Jupiter data.")})
+    citation = upload.json()["documents"][0]["id"] + ":1:0"
+    calls = []
+
+    def respond(*, model, model_fallbacks, user, **kwargs):
+        if model == "writer":
+            return {
+                "_model_used": "family/actual:free",
+                "segments": [
+                    {"text": f"Jupiter data {i}.", "citations": [citation, citation]}
+                    for i in [0, 0, 1, 2, 3, 4, 5]
+                ],
+            }
+        assert "family/actual" not in [model, *(model_fallbacks or [])]
+        ids = [claim["id"] for claim in json.loads(user)["claims"]]
+        calls.append(ids)
+        used = "FAMILY/actual" if len(calls) == 1 else "different"
+        if len(calls) == 2:
+            ids = ids[:-1]
+        return {
+            "_model_used": used,
+            "results": [
+                {
+                    "id": key,
+                    "verdict": "uncertain" if key == "c4" else "supported",
+                    "citations": [citation, "fake"],
+                    "notes": "Checked.",
+                }
+                for key in [*ids, "c5"]
+            ],
+        }
+
+    monkeypatch.setattr(main, "chat_json", respond)
+    result = client.post(path + "/answer", json={"question": "Jupiter?"}).json()
+    batch = ["c1", "c2", "c3", "c4"]
+    assert calls == [batch, batch, ["c4"], ["c5"]]
+    assert result["independent_verification"] is True
+    assert len(result["segments"]) == 5
+    assert result["segments"][3]["verdict"] == "uncertain"
+    for item in result["segments"]:
+        assert item["verification_model"] == "different"
+        assert item["verification_citations"] == item["citations"] == [citation]
+    saved = client.get(path + "/history").json()["items"][0]
+    assert saved["segments"] == result["segments"]
+    assert saved["segments"][0]["verification_attempts"][0]["outcome"] == "same_model"
+
+
+def test_exhausted_independence_checks_do_not_issue_a_verdict(monkeypatch) -> None:
+    settings = SimpleNamespace(llm_api_base="http://local.test", llm_api_key="test")
+    batch = [{"id": "c1", "text": "Jupiter", "citations": ["x"], "evidence": [{"id": "x"}]}]
+    for used in ("writer", "", "openrouter/free"):
+
+        def respond(identity=used, **kwargs):
+            return {
+                "_model_used": identity,
+                "results": [{"id": "c1", "verdict": "supported", "citations": ["x"]}],
+            }
+
+        monkeypatch.setattr(main, "chat_json", respond)
+        (segment,) = main._check_batch(batch, "writer:free", ["openrouter/free"], settings)
+        assert segment.verdict == "unverified"
+        assert segment.independent_verification is False
+        assert segment.verification_citations == []
+        assert len(segment.verification_attempts) == 3
