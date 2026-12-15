@@ -59,3 +59,85 @@ def test_empty_graph_only_search_falls_back_to_passages(monkeypatch) -> None:
     )
     hits = main._retrieve_uncached(uuid4(), "what are stars?", 3, Route("graph_only", "test"))
     assert [hit["text"] for hit in hits] == ["stars"]
+
+
+def test_exoplanet_names_normalize_separators_without_inventing_a_host() -> None:
+    assert extract_entities("TRAPPIST‑1b, TRAPPIST1 b, Trappist-1 b") == ["TRAPPIST-1 b"]
+    assert extract_entities("TRAPPIST-1 hosts TRAPPIST-1 b and TRAPPIST-1h.") == [
+        "TRAPPIST-1",
+        "TRAPPIST-1 b",
+        "TRAPPIST-1 h",
+    ]
+    assert extract_entities("LHS 3844b, WASP-43 b, Kepler-22b, TOI 123.01") == [
+        "LHS 3844 b",
+        "WASP-43 b",
+        "Kepler-22 b",
+        "TOI-123.01",
+    ]
+
+
+def test_graph_aliases_and_spectral_classes() -> None:
+    text = (
+        "The James Webb Space Telescope (JWST) used the Mid-Infrared Instrument "
+        "(MIRI) F1500W and F1280W. Spitzer Space Telescope, HST, Hubble Space Telescope. "
+        "CO₂ (carbon dioxide), O2, H₂O and N₂. M6-L0 dwarfs, M5 dwarfs, Messier 6."
+    )
+    assert extract_entities(text) == [
+        "JWST",
+        "MIRI",
+        "F1500W",
+        "F1280W",
+        "Spitzer",
+        "HST",
+        "CO2",
+        "O2",
+        "H2O",
+        "N2",
+        "M6",
+    ]
+    assert extract_entities("CO2, M6–L0 dwarfs, M6 star, M123") == ["CO2"]
+    assert extract_entities("M31 and Gaia DR3") == ["M31", "Gaia DR3"]
+
+
+def test_rebuild_uses_only_stored_session_passages(tmp_path, monkeypatch) -> None:
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from agent.api import main
+
+    settings = main.get_settings().model_copy(
+        update={
+            "data_dir": str(tmp_path),
+            "storage_backend": "sqlite",
+            "object_storage_backend": "local",
+            "embedding_backend": "none",
+            "neo4j_uri": None,
+        }
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    client = TestClient(main.app)
+    sid = uuid4()
+    path = f"/sessions/{sid}"
+    doc = (
+        client.post(path + "/inputs", files={"files": ("paper.txt", b"TRAPPIST-1 b with JWST.")})
+        .raise_for_status()
+        .json()["documents"][0]
+    )
+    client.post(
+        f"/sessions/{uuid4()}/inputs", files={"files": ("other.txt", b"Other session.")}
+    ).raise_for_status()
+    endpoint = path + "/graph/rebuild"
+    assert client.post(endpoint).status_code == 503
+    captured = []
+    monkeypatch.setattr(main, "graph_enabled", lambda settings: True)
+    monkeypatch.setattr(main, "index_evidence_batch", lambda settings, rows: captured.extend(rows))
+    monkeypatch.setattr(main, "graph_snapshot", lambda settings, session: {"enabled": True})
+    assert client.post(f"/sessions/{uuid4()}/graph/rebuild").status_code == 404
+    for _ in range(2):
+        assert client.post(endpoint).raise_for_status().json()["enabled"]
+    assert len(captured) == 2 and captured[0] == captured[1]
+    assert captured[0]["id"] == f"{doc['id']}:1:0"
+    assert captured[0]["session_id"] == str(sid)
+    assert captured[0]["text"] == "TRAPPIST-1 b with JWST."
+    assert client.get(path + "/snapshot").json()["document_count"] == 1

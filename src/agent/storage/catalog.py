@@ -150,6 +150,18 @@ class Catalog:
             for row in rows
         ]
 
+    def graph_chunks(self, session_id: UUID) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT c.document_id, c.page, c.chunk_order, c.text,
+                          d.filename, d.sha256, d.parser, d.source_tier
+                   FROM chunks c JOIN documents d
+                   ON c.document_id=d.id AND c.session_id=d.session_id
+                   WHERE c.session_id=? ORDER BY c.document_id, c.chunk_order""",
+                (str(session_id),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def session_snapshot(self, session_id: UUID) -> dict[str, Any]:
         """Return session-scoped counts for the dashboard, never other sessions' data."""
         with self.connect() as db:
@@ -459,6 +471,18 @@ class PostgresCatalog:
             }
             for row in rows
         ]
+
+    def graph_chunks(self, session_id: UUID) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT c.document_id, c.page, c.chunk_order, c.text,
+                          d.filename, d.sha256, d.parser, d.source_tier
+                   FROM chunks c JOIN documents d
+                   ON c.document_id=d.id AND c.session_id=d.session_id
+                   WHERE c.session_id=%s ORDER BY c.document_id, c.chunk_order""",
+                (session_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def session_snapshot(self, session_id: UUID) -> dict[str, Any]:
         """Return session-scoped counts for the dashboard, never other sessions' data."""

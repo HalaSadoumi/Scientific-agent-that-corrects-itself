@@ -8,6 +8,8 @@ The scientific verification agent turns uploaded documents into cited answers. U
 - Extract and clean document text across supported formats, preserve PDF page numbers and scientific content, and use Tesseract OCR for images or textless PDF pages when Tesseract is installed.
 - Search evidence with SQLite FTS5 BM25; optionally add semantic embeddings and hybrid rank fusion through an explicitly configured OpenAI-compatible endpoint.
 - Select a free local AstroBERT astronomy embedding backend, keyword-only mode, or an external embeddings API. Local embeddings keep passage text on the computer.
+- Open **Graph** to inspect objects, instruments, filters and molecules. Aliases such as JWST and James Webb Space Telescope share one node. Counts reflect distinct indexed passages, including references and overlapping chunks. An edge indicates a shared passage. Select a node to isolate its connections.
+- Use **Rebuild graph** (`POST /sessions/{session_id}/graph/rebuild`) after changing recognition rules or enabling Neo4j. It refreshes the session's links from saved passages without uploading again or calling an LLM.
 - Use a persistent Q-learning router to choose passage, graph, or combined retrieval; independently verified answer claims provide the learning signal. Neo4j remains optional.
 - Plan focused query clauses, rerank by query coverage and caller-supplied source tier, and briefly cache session searches.
 - Select SQLite/local files for development or Postgres/pgvector plus Garage S3-compatible object storage for a service-backed setup.
@@ -39,7 +41,11 @@ To enable the free local AstroBERT encoder and Neo4j support, install their opti
 uv sync --extra astro-embeddings --extra graph
 ```
 
-Set `EMBEDDING_BACKEND=local` to use AstroBERT for both document and query vectors. The first use downloads the model and requires network access; later embedding runs are local. Set `EMBEDDING_BACKEND=none` for keyword-only search, or choose `api` to send embeddings to a hosted provider. For Neo4j, create a free AuraDB instance and set `NEO4J_URI`, `NEO4J_USER`, and `NEO4J_PASSWORD`. Graph storage is separate from the SQLite/Postgres catalog and activates only when the URI is configured.
+Set `EMBEDDING_BACKEND=local` to use AstroBERT for both document and query vectors. The first use downloads the model. Later runs load it from the local cache. Each process keeps its own model in memory after first use. CPU inference defaults to `LOCAL_EMBEDDING_THREADS=4` and `LOCAL_EMBEDDING_BATCH_SIZE=8`. Set `EMBEDDING_BACKEND=none` for keyword-only search, or choose `api` to send embeddings to a hosted provider.
+
+For existing SQLite uploads, run `.\.venv\Scripts\python.exe -m agent.ingestion.backfill` in the project folder after enabling local embeddings. This command fills missing vectors across sessions and skips passages with existing vectors. It leaves original documents and answer records intact. Use the same embedding model for indexing and querying. Switching to a different model requires regenerating the old vectors. Restart the API and worker after changing the environment, then check **Metrics → Embedded** against **Chunks**.
+
+For Neo4j, create a free AuraDB instance and set `NEO4J_URI`, `NEO4J_USER`, and `NEO4J_PASSWORD`. Graph storage is separate from the SQLite/Postgres catalog and activates only when the URI is configured.
 
 The example `.env` uses OpenRouter's OpenAI-compatible endpoint and separate Qwen models for drafting and verification. Since free model endpoints can be withdrawn, each request tries the configured Qwen model, the other Qwen model, and then OpenRouter's `openrouter/free` router. That last fallback can select a non-Qwen model that supports the required JSON output. Create an OpenRouter API key and put it in `LLM_API_KEY`; never put it in browser code or commit `.env`. OpenRouter's free model access is rate-limited (currently 50 requests per day and 20 per minute), and failed attempts count toward the daily cap. Your questions and evidence leave this computer and are sent through OpenRouter to its selected inference provider; review their data terms before using sensitive documents. For a local-only workflow, leave the chat settings empty; answer generation will remain unavailable until a model endpoint is configured.
 

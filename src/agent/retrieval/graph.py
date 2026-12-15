@@ -11,32 +11,115 @@ class GraphServiceError(RuntimeError):
     """Neo4j is configured but could not be used."""
 
 
-# Keep recognition conservative: a false graph link is worse than a missed one.
-_ENTITY_PATTERNS = [
-    re.compile(r"\b(?:NGC|IC|HD|HIP|HR|PSR|TOI|Kepler|2MASS)\s*[A-Z]?-?\s*\d+(?:\.\d+)?\b", re.I),
-    re.compile(r"\bGaia\s+(?:DR|EDR)\s*\d+\b", re.I),
-    re.compile(r"\b(?:M|Messier)\s*\d{1,3}\b", re.I),
-    re.compile(
-        r"\b(?:Andromeda Galaxy|Milky Way|Orion Nebula|Crab Nebula|Betelgeuse|Sirius|Vega|"
-        r"Polaris|Proxima Centauri|Sagittarius A\*)\b",
-        re.I,
-    ),
-    re.compile(
-        r"\b(?:James Webb Space Telescope|Hubble Space Telescope|Chandra X-ray Observatory|"
-        r"XMM-Newton|ALMA|JWST|Chandra|TESS|Kepler Space Telescope|Gaia|Fermi)\b",
-        re.I,
-    ),
-]
+# Canonical names are shared by ingestion and query extraction. A planet suffix
+# belongs to the planet name; only a separate mention adds the host as a node.
+_CATALOGUES = {
+    "trappist": "TRAPPIST",
+    "toi": "TOI",
+    "kepler": "Kepler",
+    "k2": "K2",
+    "wasp": "WASP",
+    "hat-p": "HAT-P",
+    "lhs": "LHS",
+    "gj": "GJ",
+    "hd": "HD",
+    "hip": "HIP",
+    "hr": "HR",
+    "ngc": "NGC",
+    "ic": "IC",
+}
+_HYPHENATED = {"trappist", "toi", "kepler", "k2", "wasp", "hat-p"}
+_CATALOGUE = re.compile(
+    rf"\b({'|'.join(_CATALOGUES)})\s*-?\s*(\d+(?:\.\d+)?)(?:\s*([b-z]))?\b", re.I
+)
+_MESSIER = re.compile(
+    r"\b(?:M|Messier)\s*([1-9]\d?|10\d|110)\b"
+    r"(?!\s*(?:-\s*[MLTYK]\d|(?:dwarf|star|spectral|giant)s?\b))",
+    re.I,
+)
+# One pattern prevents counting Gaia twice in "Gaia DR3", or both a full name
+# and its abbreviation in a single mention. Avoid open-ended acronym matching.
+_NAMED = {
+    "JWST": r"James Webb Space Telescope|JWST",
+    "HST": r"Hubble(?: Space Telescope)?|HST",
+    "Spitzer": r"Spitzer(?: Space Telescope)?",
+    "Chandra": r"Chandra(?: X-ray Observatory)?",
+    "MIRI": r"Mid[- ]Infrared Instrument|MIRI",
+    "NIRCam": r"Near[- ]Infrared Camera|NIRCam",
+    "NIRSpec": r"Near[- ]Infrared Spectrograph|NIRSpec",
+    "WFC3": r"Wide Field Camera 3|WFC3",
+    "CO2": r"CO2|carbon dioxide",
+    "O2": r"O2|molecular oxygen",
+    "H2O": r"H2O|water vapou?r",
+    "N2": r"N2|molecular nitrogen",
+    "H2": r"H2|molecular hydrogen",
+    "CH4": r"CH4|methane",
+    "NH3": r"NH3|ammonia",
+}
+for _name in (
+    "Andromeda Galaxy",
+    "Milky Way",
+    "Orion Nebula",
+    "Crab Nebula",
+    "Betelgeuse",
+    "Sirius",
+    "Vega",
+    "Polaris",
+    "Proxima Centauri",
+    "Sagittarius A*",
+    "XMM-Newton",
+    "ALMA",
+    "TESS",
+    "Kepler Space Telescope",
+    "Fermi",
+    "NIRISS",
+    "Mercury",
+    "Venus",
+    "Earth",
+    "Mars",
+    "Jupiter",
+    "Saturn",
+    "Uranus",
+    "Neptune",
+):
+    _NAMED[_name] = re.escape(_name)
+
+_NAMES = list(_NAMED)
+_NAME_PATTERN = re.compile(
+    r"\b(?:" + "|".join(f"({pattern})" for pattern in _NAMED.values()) + r")(?!\w)", re.I
+)
+_OTHER = re.compile(
+    r"\b(?:Gaia(?:\s+(?:DR|EDR)\s*\d+)?|F\d{3,4}(?:W2?|M|N|C)|"
+    r"2MASS\s*J?\d+(?:\.\d+)?(?:[+-]\d+(?:\.\d+)?)?|"
+    r"PSR\s*[BJ]?\d+(?:[+-]\d+)?)\b",
+    re.I,
+)
+_NORMALIZE = str.maketrans("‐‑‒–−₀₁₂₃₄₅₆₇₈₉", "-----0123456789")
 
 
 def extract_entities(text: str) -> list[str]:
-    """Find high-precision, recognizable astronomy names; this is not open IE."""
-    found: dict[str, str] = {}
-    for pattern in _ENTITY_PATTERNS:
-        for match in pattern.finditer(text):
-            display = re.sub(r"\s+", " ", match.group(0)).strip()
-            found.setdefault(display.casefold(), display)
-    return list(found.values())
+    """Count canonical astronomy entities once per passage, in first-mention order."""
+    text = " ".join(text.translate(_NORMALIZE).split())
+    matches: list[tuple[int, str]] = []
+    for match in _CATALOGUE.finditer(text):
+        prefix, number, planet = match.groups()
+        key = prefix.lower()
+        separator = "-" if key in _HYPHENATED else " "
+        name = _CATALOGUES[key] + separator + number
+        if planet and key not in {"ngc", "ic"}:
+            name += " " + planet.lower()
+        matches.append((match.start(), name))
+    for match in _MESSIER.finditer(text):
+        matches.append((match.start(), "M" + match[1]))
+    for match in _NAME_PATTERN.finditer(text):
+        assert match.lastindex is not None
+        matches.append((match.start(), _NAMES[match.lastindex - 1]))
+    for match in _OTHER.finditer(text):
+        name = match[0].upper()
+        if name.startswith("GAIA"):
+            name = "Gaia" + re.sub(r"(?<=DR) ", "", name[4:])
+        matches.append((match.start(), name))
+    return list(dict.fromkeys(name for _, name in sorted(matches)))
 
 
 def _driver(settings: Any) -> Any:
@@ -120,7 +203,7 @@ def index_evidence_batch(settings: Any, evidence: list[dict[str, Any]]) -> None:
 
 
 def _write_evidence_batch(tx: Any, evidence: list[dict[str, Any]]) -> None:
-    """Write a whole document in three UNWIND queries instead of ~3 round trips per chunk.
+    """Write a whole document in bulk, including any changes to the recognition rules.
 
     Against a remote Aura instance this is the difference between minutes and seconds.
     """
@@ -132,6 +215,19 @@ def _write_evidence_batch(tx: Any, evidence: list[dict[str, Any]]) -> None:
                c.filename=row.filename, c.page=row.page, c.chunk_order=row.chunk_order,
                c.text=row.text, c.sha256=row.sha256, c.parser=row.parser,
                c.source_tier=row.source_tier""",
+        rows=rows,
+    ).consume()
+    # Only prune obsolete links on these exact chunks. Entity nodes can be
+    # shared by many sessions. The replacement links commit in this transaction.
+    tx.run(
+        """UNWIND $rows AS row
+           MATCH (old:AstroEntity)-[m:MENTIONED_IN]->(c:EvidenceChunk {id:row.id})
+           WHERE c.session_id=row.session_id
+             AND NOT old.key IN [name IN row.entities | toLower(name)]
+           OPTIONAL MATCH (old)-[r:CO_OCCURS_WITH]-(:AstroEntity)
+           WHERE r.session_id=row.session_id AND r.evidence_id=row.id
+           WITH collect(DISTINCT m) + collect(DISTINCT r) AS stale
+           FOREACH (edge IN stale | DELETE edge)""",
         rows=rows,
     ).consume()
     mentions = [{"id": row["id"], "entities": row["entities"]} for row in rows if row["entities"]]
@@ -243,18 +339,22 @@ def _read_snapshot(tx: Any, session_id: str, limit: int) -> dict[str, Any]:
             limit=limit,
         )
     ]
-    relationships = [
-        dict(row)
-        for row in tx.run(
-            """MATCH (a:AstroEntity)-[r:CO_OCCURS_WITH]->(b:AstroEntity)
+    relationships = (
+        [
+            dict(row)
+            for row in tx.run(
+                """MATCH (a:AstroEntity)-[r:CO_OCCURS_WITH]->(b:AstroEntity)
                MATCH (c:EvidenceChunk {id:r.evidence_id, session_id:$session_id})
                RETURN a.name AS source, b.name AS target, 'CO_OCCURS_WITH' AS type,
                       count(DISTINCT c) AS evidence_count
                ORDER BY evidence_count DESC LIMIT $limit""",
-            session_id=session_id,
-            limit=limit,
-        )
-    ] if "CO_OCCURS_WITH" in relationship_types else []
+                session_id=session_id,
+                limit=limit,
+            )
+        ]
+        if "CO_OCCURS_WITH" in relationship_types
+        else []
+    )
     return {
         "enabled": True,
         "entity_count": len(entities),
@@ -267,23 +367,22 @@ def _read_snapshot(tx: Any, session_id: str, limit: int) -> dict[str, Any]:
 def _read_evidence(tx: Any, session_id: str, terms: list[str], limit: int) -> list[dict[str, Any]]:
     result = tx.run(
         """MATCH (seed:AstroEntity)
-           WHERE any(term IN $terms
-             WHERE toLower(seed.name) CONTAINS toLower(term)
-                OR toLower(term) CONTAINS toLower(seed.name))
+           WHERE seed.key IN $terms
            OPTIONAL MATCH (seed)-[r:CO_OCCURS_WITH]-(neighbor:AstroEntity)
            WHERE r.session_id=$session_id
            WITH collect(DISTINCT seed) + collect(DISTINCT neighbor) AS graph_entities
            UNWIND graph_entities AS e
            MATCH (e)-[:MENTIONED_IN]->(c:EvidenceChunk)
            WHERE c.session_id=$session_id
-           WITH c, count(DISTINCT e) AS matched_entities
+           WITH c, count(DISTINCT e) AS matched_entities,
+                count(DISTINCT CASE WHEN e.key IN $terms THEN e END) AS direct
            RETURN c.document_id AS document_id, c.filename AS filename, c.page AS page,
                   c.chunk_order AS chunk_order, c.text AS text, c.sha256 AS sha256,
                   c.parser AS parser, c.source_tier AS source_tier,
-                  toFloat(matched_entities) AS score
-           ORDER BY matched_entities DESC LIMIT $limit""",
+                  toFloat(direct) + 0.01 * matched_entities AS score
+           ORDER BY direct DESC, matched_entities DESC, c.chunk_order LIMIT $limit""",
         session_id=session_id,
-        terms=terms,
+        terms=[term.lower() for term in terms],
         limit=limit,
     )
     return [dict(row) for row in result]
@@ -295,9 +394,7 @@ def _read_evidence_by_mentions(
     """Search entity mentions when the graph has not formed any relation edges yet."""
     result = tx.run(
         """MATCH (seed:AstroEntity)
-           WHERE any(term IN $terms
-             WHERE toLower(seed.name) CONTAINS toLower(term)
-                OR toLower(term) CONTAINS toLower(seed.name))
+           WHERE seed.key IN $terms
            MATCH (seed)-[:MENTIONED_IN]->(c:EvidenceChunk)
            WHERE c.session_id=$session_id
            WITH c, count(DISTINCT seed) AS matched_entities
@@ -305,9 +402,9 @@ def _read_evidence_by_mentions(
                   c.chunk_order AS chunk_order, c.text AS text, c.sha256 AS sha256,
                   c.parser AS parser, c.source_tier AS source_tier,
                   toFloat(matched_entities) AS score
-           ORDER BY matched_entities DESC LIMIT $limit""",
+           ORDER BY matched_entities DESC, c.chunk_order LIMIT $limit""",
         session_id=session_id,
-        terms=terms,
+        terms=[term.lower() for term in terms],
         limit=limit,
     )
     return [dict(row) for row in result]

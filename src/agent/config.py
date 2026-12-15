@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_backend: Literal["auto", "none", "api", "local"] = "auto"
     local_embedding_model: str = "NeuML/astrobert-small-embeddings"
+    local_embedding_threads: int = Field(default=4, ge=1)
+    local_embedding_batch_size: int = Field(default=8, ge=1)
     semantic_weight: float = Field(default=0.5, ge=0.0, le=1.0)
 
     neo4j_uri: str | None = None

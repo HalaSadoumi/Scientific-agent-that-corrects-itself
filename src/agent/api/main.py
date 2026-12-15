@@ -372,6 +372,32 @@ def session_graph(session_id: UUID) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@app.post("/sessions/{session_id}/graph/rebuild")
+def rebuild_graph(session_id: UUID) -> dict[str, Any]:
+    """Refresh derived graph links from the current session's saved chunks."""
+    settings = get_settings()
+    if not graph_enabled(settings):
+        raise HTTPException(503, "Neo4j is not configured")
+    rows = _catalog().graph_chunks(session_id)
+    if not rows:
+        raise HTTPException(404, "This session has no indexed passages")
+    evidence = [
+        {
+            **row,
+            "session_id": str(session_id),
+            "document_id": str(row["document_id"]),
+            "id": f"{row['document_id']}:{row['page']}:{row['chunk_order']}",
+        }
+        for row in rows
+    ]
+    try:
+        index_evidence_batch(settings, evidence)
+        invalidate_cache(session_id)
+        return graph_snapshot(settings, str(session_id))
+    except GraphServiceError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 @app.get("/sessions/{session_id}/graph/search")
 def session_graph_search(
     session_id: UUID,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from functools import lru_cache
+from threading import Lock
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -14,7 +15,11 @@ class EmbeddingServiceError(RuntimeError):
     """Raised when the configured embedding provider cannot produce vectors."""
 
 
-@lru_cache(maxsize=2)
+# Limit CPU contention and prevent concurrent requests loading the same model twice.
+_local_lock = Lock()
+
+
+@lru_cache(maxsize=1)
 def _local_model(model_name: str) -> Any:
     """Load the local astronomy model once per process, only when requested."""
     try:
@@ -22,7 +27,7 @@ def _local_model(model_name: str) -> Any:
     except ImportError as exc:
         raise EmbeddingServiceError(
             "Local embeddings need the optional 'astro-embeddings' dependencies; "
-            "install them with `uv sync --extra astro-embeddings`."
+            "install them with `uv sync --inexact --extra astro-embeddings`."
         ) from exc
     try:
         # Use the cached copy without asking the Hugging Face hub for updates, which
@@ -38,16 +43,41 @@ def _local_model(model_name: str) -> Any:
         ) from exc
 
 
-def embed_local(texts: list[str], model_name: str) -> list[list[float]]:
+def embed_local(
+    texts: list[str], model_name: str, *, threads: int = 4, batch_size: int = 8
+) -> list[list[float]]:
     """Create normalized vectors locally; text does not leave this computer."""
     if not texts:
         return []
-    model = _local_model(model_name)
     try:
-        vectors = model.encode(
-            texts, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False
-        )
-        return [[float(value) for value in row] for row in vectors]
+        import torch
+
+        with _local_lock:
+            # PyTorch's intra-op setting can be thread-local on OpenMP builds.
+            if torch.get_num_threads() != threads:
+                torch.set_num_threads(threads)
+            model = _local_model(model_name)
+            vectors = model.encode(
+                texts,
+                batch_size=batch_size,
+                normalize_embeddings=True,
+                convert_to_numpy=True,
+                show_progress_bar=False,
+            )
+        if (
+            len(vectors) != len(texts)
+            or not vectors.size
+            or not torch.isfinite(torch.from_numpy(vectors)).all().item()
+        ):
+            raise EmbeddingServiceError("Invalid local embedding output")
+        encoded: list[list[float]] = vectors.tolist()
+        return encoded
+    except ImportError as exc:
+        raise EmbeddingServiceError(
+            "Install the astro-embeddings extra to use local vectors"
+        ) from exc
+    except EmbeddingServiceError:
+        raise
     except Exception as exc:
         raise EmbeddingServiceError("The local embedding model could not encode the text") from exc
 
@@ -97,7 +127,10 @@ def create_embeddings(texts: list[str], settings: object) -> list[list[float]] |
         return None
     if backend == "local":
         return embed_local(
-            texts, getattr(settings, "local_embedding_model", "NeuML/astrobert-small-embeddings")
+            texts,
+            getattr(settings, "local_embedding_model", "NeuML/astrobert-small-embeddings"),
+            threads=getattr(settings, "local_embedding_threads", 4),
+            batch_size=getattr(settings, "local_embedding_batch_size", 8),
         )
     if backend == "api":
         api_base = getattr(settings, "embedding_api_base", None)
