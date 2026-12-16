@@ -376,6 +376,20 @@ def test_answer_checks_generated_citations_and_records_audit(tmp_path, monkeypat
     )
     assert failed_answer.status_code == 502
     assert "HTTP 429: quota exceeded" in failed_answer.json()["detail"]
+    history = client.get(f"/sessions/{session}/history").json()["items"]
+    failed, previous = history
+    assert failed["stage"] == "draft"
+    assert failed["verification_error"] == failed_answer.json()["detail"]
+    assert previous["verification_error"] is None
+    draft_id = failed["audit_log_id"]
+    monkeypatch.setattr(main, "chat_json", fake_chat_json)
+    retry = client.post(f"/sessions/{session}/answers/{draft_id}/verify").raise_for_status().json()
+    assert retry["stage"] == "verified" and retry["verification_error"] is None
+    assert retry["versions"][0]["audit_log_id"] == draft_id
+    history = client.get(f"/sessions/{session}/history").json()["items"]
+    assert history == [retry, previous]
+    original = client.get(f"/sessions/{session}/audit/{draft_id}").json()["details"]
+    assert original["segments"] == failed["segments"]
 
 
 def test_history_returns_all_saved_answers_by_default(tmp_path, monkeypatch) -> None:
@@ -461,7 +475,10 @@ def test_rejects_self_checks_and_retries_only_missing_claims(tmp_path, monkeypat
             "verification_model": "checker",
             "llm_api_base": "http://local.test",
             "llm_api_key": "test",
-            "verification_model_fallbacks": "family/actual,openrouter/free",
+            "llm_model_fallbacks": "openrouter/free,checker:free,safe-writer",
+            "verification_model_fallbacks": (
+                "family/actual,openrouter/free,writer:free,openrouter/auto,~vendor/latest,safe"
+            ),
             "verify_batch_size": 4,
             "mlflow_log_answers": False,
         }
@@ -477,6 +494,7 @@ def test_rejects_self_checks_and_retries_only_missing_claims(tmp_path, monkeypat
 
     def respond(*, model, model_fallbacks, user, **kwargs):
         if model == "writer":
+            assert model_fallbacks == ["safe-writer"]
             return {
                 "_model_used": "family/actual:free",
                 "segments": [
@@ -484,7 +502,7 @@ def test_rejects_self_checks_and_retries_only_missing_claims(tmp_path, monkeypat
                     for i in [0, 0, 1, 2, 3, 4, 5]
                 ],
             }
-        assert "family/actual" not in [model, *(model_fallbacks or [])]
+        assert [model, *(model_fallbacks or [])] in (["checker", "safe"], ["safe"])
         ids = [claim["id"] for claim in json.loads(user)["claims"]]
         calls.append(ids)
         used = "FAMILY/actual" if len(calls) == 1 else "different"

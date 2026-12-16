@@ -123,6 +123,16 @@ class Catalog:
             "created_at": row["created_at"],
         }
 
+    def verification_failures(self, session_id: UUID) -> dict[str, str]:
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT details FROM audit_log WHERE session_id = ?
+                   AND event = 'verification_failed' ORDER BY created_at""",
+                (str(session_id),),
+            ).fetchall()
+        failures = (json.loads(row["details"]) for row in rows)
+        return {item["draft_id"]: item["error"] for item in failures}
+
     def list_answer_history(
         self, session_id: UUID, limit: int | None = None
     ) -> list[dict[str, Any]]:
@@ -445,6 +455,16 @@ class PostgresCatalog:
                 (audit_id, session_id),
             ).fetchone()
         return dict(row) if row else None
+
+    def verification_failures(self, session_id: UUID) -> dict[str, str]:
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT details FROM audit_log WHERE session_id = %s
+                   AND event = 'verification_failed' ORDER BY created_at""",
+                (session_id,),
+            ).fetchall()
+        failures = (row["details"] for row in rows)
+        return {item["draft_id"]: item["error"] for item in failures}
 
     def list_answer_history(
         self, session_id: UUID, limit: int | None = None

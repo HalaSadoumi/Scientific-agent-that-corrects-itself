@@ -47,7 +47,13 @@ For existing SQLite uploads, run `.\.venv\Scripts\python.exe -m agent.ingestion.
 
 For Neo4j, create a free AuraDB instance and set `NEO4J_URI`, `NEO4J_USER`, and `NEO4J_PASSWORD`. Graph storage is separate from the SQLite/Postgres catalog and activates only when the URI is configured.
 
-The example `.env` uses OpenRouter's OpenAI-compatible endpoint and separate Qwen models for drafting and verification. Since free model endpoints can be withdrawn, each request tries the configured Qwen model, the other Qwen model, and then OpenRouter's `openrouter/free` router. That last fallback can select a non-Qwen model that supports the required JSON output. Create an OpenRouter API key and put it in `LLM_API_KEY`; never put it in browser code or commit `.env`. OpenRouter's free model access is rate-limited (currently 50 requests per day and 20 per minute), and failed attempts count toward the daily cap. Your questions and evidence leave this computer and are sent through OpenRouter to its selected inference provider; review their data terms before using sensitive documents. For a local-only workflow, leave the chat settings empty; answer generation will remain unavailable until a model endpoint is configured.
+The demo uses Groq Qwen 3.8 27B for drafting, claim decomposition and corrections. Google Gemini 3.1 Flash-Lite independently verifies each batch. If Gemini fails or omits a verdict, Groq GPT-OSS 120B checks outstanding claims. A negative verdict does not trigger fallback.
+
+1. Create keys in [Groq Console](https://console.groq.com/keys) and [Google AI Studio](https://aistudio.google.com/apikey).
+2. Put them in `GROQ_API_KEY` and `GEMINI_API_KEY` in the project's ignored `.env`. Keep them out of browser code and Git. Restart the API after editing settings.
+3. Check `/capabilities` for configured models and key presence. Confirm actual use on the saved answer card and in Verification details. Free quotas can vary. A failed verification leaves the draft available for retry.
+
+Groq receives questions and evidence. Gemini receives claims and evidence. Use public documents for the demo. Leave both keys blank to keep model calls disabled.
 
 To use the service-backed setup, set `STORAGE_BACKEND=postgres` and `OBJECT_STORAGE_BACKEND=s3` in `.env`, then start services:
 
@@ -136,7 +142,7 @@ Uploads accept an optional multipart `source_tier` (`t0_user`, `t1_scholarly`, `
 
 - OCR needs the Tesseract program and language data installed on the computer. It is separate from Python dependencies.
 - Semantic retrieval requires `EMBEDDING_API_BASE` and, for authenticated providers, `EMBEDDING_API_KEY`. When enabled, uploaded text chunks and search queries are sent to that endpoint.
-- Answering requires `LLM_API_BASE`, `LLM_API_KEY` (if required by the provider), `LLM_MODEL`, and `VERIFICATION_MODEL`. Evidence is sent to the configured model service. Keep those settings unset if evidence must remain local.
+- Set the two direct API keys as described above. Keep them unset for local document ingestion and retrieval only.
 - arXiv lookup contacts the public arXiv API only when the scholarly search route is called or `include_scholarly` is requested.
 
 ## Current limits

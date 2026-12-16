@@ -7,6 +7,7 @@ from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+GROQ_BASE = "https://api.groq.com/openai/v1"
 
 
 class Settings(BaseSettings):
@@ -62,7 +63,9 @@ class Settings(BaseSettings):
     neo4j_database: str = "neo4j"
 
     llm_api_base: str | None = None
-    llm_api_key: str | None = None
+    llm_api_key: str | None = Field(default=None, repr=False)
+    groq_api_key: str | None = Field(default=None, repr=False)
+    gemini_api_key: str | None = Field(default=None, repr=False)
     llm_model: str | None = None
     llm_model_fallbacks: str | None = None
     verification_model: str | None = None

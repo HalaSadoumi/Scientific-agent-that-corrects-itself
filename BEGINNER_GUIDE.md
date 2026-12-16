@@ -164,7 +164,7 @@ Each hit gives a text passage plus its filename, page, chunk order, parser name,
 
 It retrieves session evidence, sends the evidence to the configured generation model, checks that its citations refer to sources the app actually retrieved, retrieves evidence again for each generated segment, and asks the configured verification model for a verdict. The result contains claim text, citations, verification citations, and a verdict of `supported`, `contradicted`, `uncertain`, or `unsupported`. The audit ID can be used with `GET /sessions/{session_id}/audit/{audit_id}` to read the saved record.
 
-Answering requires `LLM_API_BASE`, `LLM_MODEL`, and `VERIFICATION_MODEL`; set `LLM_API_KEY` if your provider needs a key. The two model names must differ. The evidence passages go to that model service. Setting `include_scholarly` also sends the question and claim searches to arXiv. A second model and retrieval pass can still make mistakes, so treat the verdict as a review aid rather than proof.
+Setting `include_scholarly` also sends the question and claim searches to arXiv. Check the passages yourself before relying on a model verdict.
 
 ### Interactive API page
 
@@ -240,12 +240,14 @@ Settings can be supplied as environment variables or in `.env`. The most relevan
 | `SEMANTIC_WEIGHT` | `0.5` | Semantic share in hybrid ranking, from `0` (keyword) to `1` (semantic). |
 | `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | unset | Optional Neo4j graph connection; unset means graph routing and graph indexing stay off. |
 | `NEO4J_DATABASE` | `neo4j` | Database name on the configured graph server. |
-| `LLM_API_BASE` | unset | Enables answer drafting and verification through an OpenAI-compatible endpoint. |
-| `LLM_API_KEY` | unset | Provider credential; needed only if the provider requires it. |
+| `LLM_API_BASE` | unset | Groq OpenAI-compatible endpoint in the demo. Gemini uses its native API. |
+| `LLM_API_KEY` | unset | Legacy OpenAI-compatible endpoint credential. |
+| `GROQ_API_KEY` | unset | Groq drafting, correction and backup verifier credential. |
+| `GEMINI_API_KEY` | unset | Gemini primary verifier credential. |
 | `LLM_MODEL` | unset | Model used to draft answers. |
-| `LLM_MODEL_FALLBACKS` | unset | Comma-separated OpenRouter model fallback IDs, in order. |
+| `LLM_MODEL_FALLBACKS` | unset | Comma-separated explicit model fallback IDs, in order. |
 | `VERIFICATION_MODEL` | unset | A different model name used for claim checks. |
-| `VERIFICATION_MODEL_FALLBACKS` | unset | Comma-separated OpenRouter verifier fallback IDs, in order. |
+| `VERIFICATION_MODEL_FALLBACKS` | unset | Comma-separated explicit verifier fallback IDs, in order. |
 | `STORAGE_BACKEND` | `sqlite` | `sqlite` for the local file catalog or `postgres` for Postgres/pgvector. |
 | `OBJECT_STORAGE_BACKEND` | `local` | `local` for files beneath `data/` or `s3` for Garage/S3-compatible storage. |
 | `POSTGRES_HOST` | `127.0.0.1` | Postgres server name/address from the API host. |
@@ -361,7 +363,13 @@ Entity extraction currently recognizes a conservative list of astronomical catal
 
 The web page now has a **Draft and verify** action. The backend uses retrieved passages to ask the configured writing model to produce short, separately checkable claims. It rejects citations that do not match IDs in its retrieved evidence. For every claim it runs retrieval again, then asks the separately named verifier model whether that claim is supported, contradicted, or uncertain. It saves the answer and evidence record in the audit log. The interface shows the verdict, the draft's citations, the verifier's evidence, and verifier notes.
 
-The `.env.example` uses OpenRouter's OpenAI-compatible API with separate Qwen answer and verifier models. Since free model endpoints can be withdrawn, each role has an ordered fallback list ending in `openrouter/free`; that dynamic fallback may choose a non-Qwen model with structured output support. Create an OpenRouter API key and set it as `LLM_API_KEY` in the project `.env`; the key stays on the API server and must never go in browser code. OpenRouter's free model usage is rate-limited. Evidence and questions leave the computer and are sent through OpenRouter to an inference provider, so review provider data terms before sending sensitive documents. If there is no model configuration, upload and retrieval still work, but answer generation returns a setup error. Independent model calls can still be wrong, so `supported` is a model verdict based on supplied passages—not proof.
+The demo uses Groq Qwen 3.8 27B for drafting, claim decomposition and corrections. Google Gemini 3.1 Flash-Lite independently verifies each batch. If Gemini fails or omits a verdict, Groq GPT-OSS 120B checks outstanding claims. A negative verdict does not trigger fallback.
+
+1. Create keys in [Groq Console](https://console.groq.com/keys) and [Google AI Studio](https://aistudio.google.com/apikey).
+2. Put them in `GROQ_API_KEY` and `GEMINI_API_KEY` in the project's ignored `.env`. Keep them out of browser code and Git. Restart the API after editing settings.
+3. Check `/capabilities` for configured models and key presence. Confirm actual use on the saved answer card and in Verification details. Free quotas can vary. A failed verification leaves the draft available for retry.
+
+Groq receives questions and evidence. Gemini receives claims and evidence. Use public documents for the demo. Leave both keys blank to keep model calls disabled.
 
 The browser's answer view escapes text before displaying it, labels empty/uncertain verdicts, and includes an audit ID so a user can open the saved API audit record. It does not automatically rewrite unsupported claims: correction and dependency checks need a stronger evaluated design before they should alter scientific statements.
 
@@ -399,4 +407,4 @@ To move closer to the whole architecture, the remaining work includes:
 
 External embeddings, chat-model calls, and live arXiv requests were not exercised by tests because they require provider credentials or external network access. Those features use mocked tests for their application behavior. Tesseract OCR logic was implemented, but this computer does not currently have the Tesseract executable, so real OCR quality still needs a live sample-file check.
 
-The end-to-end path that was exercised locally uses Postgres/pgvector, Garage S3-compatible storage, Redis Streams, a queued text upload, and subsequent retrieval. The complete generation path has unit coverage for citation filtering and audit logging, but still needs live evaluation with the chosen models. The graph connector, local AstroBERT model download/encoding, OpenRouter model calls, and real Tesseract OCR require their optional services/programs and credentials, so offline automated tests mock or skip those external capabilities.
+The end-to-end path that was exercised locally uses Postgres/pgvector, Garage S3-compatible storage, Redis Streams, a queued text upload, and subsequent retrieval. The complete generation path has unit coverage for citation filtering and audit logging, but still needs live evaluation with the chosen models. The graph connector, local AstroBERT model download/encoding, Groq and Gemini model calls, and real Tesseract OCR require their optional services/programs and credentials, so offline automated tests mock or skip those external capabilities.

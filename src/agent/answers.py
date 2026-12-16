@@ -73,6 +73,7 @@ class AnswerContent(BaseModel):
 
 
 class AnswerResponse(AnswerContent):
+    verification_error: str | None = None
     audit_log_id: UUID
     session_id: UUID
     created_at: str
@@ -164,7 +165,9 @@ VERIFIER_PROMPT = (
     "numbers, units, negations and strength of conclusions. Return JSON with results: "
     "id, verdict, citations (exact evidence IDs), notes (brief explanation). "
     "supported = direct evidence for the whole claim, including any qualifications. "
-    "contradicted = directly conflicts with evidence. unsupported = no evidence for "
+    "contradicted = directly conflicts with evidence. A different reported value for "
+    "the same measurement is contradicted. Cite the passage giving the actual value "
+    "in citations even when it refutes the claim. unsupported = no evidence for "
     "the assertion, or it overstates the findings. uncertain = relevant evidence is "
     "ambiguous or conflicting. A faithful report of scientific uncertainty is supported. "
     "Set overstated=true when a favored interpretation, model or possibility is asserted "
@@ -279,13 +282,14 @@ def verification_hits(text: str, ranked: list[dict[str, Any]]) -> list[dict[str,
 # draft immutable and link every resulting claim to its sentence.
 _COMPOUND = re.compile(
     r"\b(?:whereas|while|but|and|yet|although|though|because|suggesting|implying|"
-    r"indicating|showing|which|so|hence|therefore|thus|implies|suggests|indicates)\b"
+    r"indicating|showing|which|so|hence|therefore|thus)\b"
     r"|;|[.!?]\s+[A-Z]|,\s+[a-z]|\b(?:corresponding|resulting|yielding)\b",
     re.I,
 )
 
 
 def needs_split(text: str) -> bool:
+    # A single inference ("X suggests Y") is atomic unless there is another clause.
     return bool(_COMPOUND.search(text))
 
 
@@ -316,7 +320,7 @@ SPLIT_PROMPT = (
     "observed values, model predictions, and each inference or implication. A measurement "
     "and its uncertainty belong together. Do not repeat earlier facts as new claims. "
     "Do not turn one comparison into two measurements plus a comparison. Preserve every "
-    "number, sign, unit, qualification, "
+    "number, sign, unit, qualification, and range (including 'little to no'), "
     "negation, degree of certainty and causal relationship. Do not fact-check or correct. "
     "Do not add facts. If atomic already, return the exact original as the only claim. "
     "Never repeat the premise of an implication as a standalone conclusion. Keep the "
@@ -440,6 +444,15 @@ def source_excerpt(quote: str, passage: str) -> str:
     return passage[start:end][:500]
 
 
+def _broken_uncertainty(claim: str, passage: str) -> bool:
+    """Detect a digit substituted for a ± or minus sign between a value and its error."""
+    for match in re.finditer(r"\b(\d+(?:\.\d+)?)\s+[0-9]\s+(\d+(?:\.\d+)?)\b", claim):
+        left, right = map(re.escape, match.groups())
+        if re.search(rf"\b{left}\s*[±−-]\s*{right}\b", passage):
+            return True
+    return False
+
+
 def review_citations(segment: AnswerSegment, sources: dict[str, str], assessments: Any) -> None:
     """Validate the verdict and provenance separately. A related passage isn't a citation."""
     original = segment.citations.copy()
@@ -464,7 +477,13 @@ def review_citations(segment: AnswerSegment, sources: dict[str, str], assessment
                 check.quote = source_excerpt(quote, sources[key])
             if check.status == "supports":
                 missing = measurements(segment.text) - measurements(sources[key])
-                if missing:
+                if _broken_uncertainty(segment.text, sources[key]):
+                    check.status = "partial"
+                    check.reason = "The numerical uncertainty sign does not match the passage."
+                    if segment.verdict == "supported":
+                        segment.verdict = "unsupported"
+                        segment.verification_notes = check.reason
+                elif missing:
                     check.status = "partial"
                     check.reason = "Missing numerical evidence: " + ", ".join(sorted(missing))
                 elif not check.quote:

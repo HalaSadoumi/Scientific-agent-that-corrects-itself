@@ -204,6 +204,8 @@
     .passage summary:hover { text-decoration:underline; text-underline-offset:3px; }
     .passage p { background:var(--tint,var(--paper)); color:var(--ink); padding:16px; border-radius:4px; margin:6px 0; }
     .answer-meta { margin-top:18px; line-height:1.7; overflow-wrap:anywhere; }
+    .model-credits { display:flex; flex-wrap:wrap; gap:4px 18px; margin:8px 0 12px; color:#625774; font-size:12px; overflow-wrap:anywhere; }
+    .model-credits b { margin-right:5px; color:var(--body); }
     /* Sentence-level review, shared by Chat and History. */
     .answer-widget { margin-top:16px; line-height:1.6; overflow-wrap:anywhere; }
     .answer-card .answer-widget { margin-top:0; }
@@ -462,7 +464,7 @@
       <button class="btn" id="copy-session"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Copy session history link</button>
       <div class="side-section"><div class="side-label">Corpus</div><div class="side-card"><span>Words</span><b id="side-words">0</b></div><div class="side-card"><span>Documents</span><b id="side-documents">0</b></div><div class="side-card"><span>Pages / chunks</span><b id="side-pages-chunks">0 / 0</b></div></div>
       <div class="side-section"><div class="side-label">Graph</div><div class="side-card"><span>Recognized astronomy entities</span><b id="side-entities">0</b></div><div class="side-card"><span>Evidence-linked relations</span><b id="side-relations">0</b></div></div>
-      <div class="side-section"><div class="side-label">Retrieval and models</div><div class="side-card"><span>Retrieval method</span><b id="side-route">Awaiting a question</b></div><div class="side-card"><span>Embedding backend</span><b id="side-embedding">Checking…</b></div><div class="side-card"><span>Generation / verifier</span><b id="side-models">Checking…</b></div><div class="side-card"><span>OCR</span><b id="side-ocr">Checking…</b></div></div>
+      <div class="side-section"><div class="side-label">Retrieval and models</div><div class="side-card"><span>Retrieval method</span><b id="side-route">Awaiting a question</b></div><div class="side-card"><span>Embedding backend</span><b id="side-embedding">Checking…</b></div><div class="side-card"><span>Configured generator / verifier</span><b id="side-models">Checking…</b></div><div class="side-card"><span>OCR</span><b id="side-ocr">Checking…</b></div></div>
       <div class="side-section"><div class="side-label">Session ID</div><div class="side-card"><b id="side-session">—</b></div></div>
     </dialog>
   </div>
@@ -547,7 +549,12 @@
       try {
         capabilities = await api("/capabilities");
         get("side-embedding").textContent = capabilities.embedding_backend === "local" ? "AstroBERT · local" : capabilities.embedding_backend === "api" ? "Hosted embeddings" : "BM25 only";
-        get("side-models").textContent = capabilities.generation_enabled ? `${capabilities.generation_model} / ${capabilities.verification_model || "verifier missing"}` : "Not configured";
+        const backup = (capabilities.verification_backups || []).join(", ");
+        const primary = capabilities.verification_model || "verifier missing";
+        const missingKey = primary.startsWith("gemini-") && !capabilities.gemini_configured;
+        get("side-models").textContent = capabilities.generation_enabled
+          ? `${capabilities.generation_model} / ${primary}${missingKey ? " (key missing)" : ""}${backup ? " · Backup " + backup : ""}`
+          : "Not configured";
         get("side-ocr").innerHTML = `<span class="dot ${capabilities.tesseract_available ? "on" : ""}"></span>${capabilities.tesseract_available ? "Tesseract ready" : "Tesseract unavailable"}`;
       } catch (error) { get("side-models").textContent = "Status unavailable"; }
     }
@@ -763,6 +770,8 @@
         if (segment.origin_id) status += " · Draft sentence " + segment.origin_id.slice(1);
         if (segment.overstated) status += " · Overstated conclusion";
         if (attempts.length > 1) status += ` · ${attempts.length} attempts`;
+        const failures = attempts.filter(a=>a.outcome==="provider_error" && a.model);
+        if (failures.length) status += " · Failed " + failures.map(a=>a.model).join(", ");
         if (segment.depends_on?.length) status += " · Depends on " + segment.depends_on.join(", ").toUpperCase();
         const verdict = escapeHtml(segment.verdict);
         return `<article class="claim ${verdict}">
@@ -820,6 +829,8 @@
     }
     function renderVersion(item, live=true) {
       const draft = item.stage === "draft";
+      const error = draft && item.verification_error;
+      const verifier = draft ? (error ? "Check failed" : "Not run yet") : item.verification_model || "Not recorded";
       const sources = sourceKeys(item);
       const canCorrect = item.stage === "verified" && item.segments.every(s=>s.id) &&
         item.segments.some(s=>["unsupported","contradicted"].includes(s.verdict));
@@ -832,13 +843,17 @@
       </div>`).join("");
       const summary = item.changes.filter(c=>c.action !== "rechecked");
       const actions = live ? `<div class="answer-actions">
-        ${draft ? '<button class="btn primary" data-action="verify">Verify claims</button>' : ""}
+        ${draft ? `<button class="btn primary" data-action="verify">${error ? "Retry verification" : "Verify claims"}</button>` : ""}
         ${canCorrect ? '<button class="btn primary" data-action="correct">Correct unsupported claims</button>' : ""}
         ${item.segments.length ? '<button class="btn" data-action="copy">Copy</button>' : ""}
         <button class="btn" data-action="regenerate">Regenerate</button>
-      </div><p role="status" class="status action-status"></p>` : "";
+      </div><p role="status" class="status action-status${error ? " error" : ""}">${error ? escapeHtml(error) : ""}</p>` : "";
       return `<div class="version-content">
         <div class="version-heading"><strong>${stageNames[item.stage]}</strong>${badgesFor(item)}</div>
+        <div class="model-credits">
+          <span><b>Generated by</b>${escapeHtml(item.generation_model || "Not recorded")}</span>
+          <span><b>Verifier</b><span class="verifier-name">${escapeHtml(verifier)}</span></span>
+        </div>
         <p class="answer-prose">${prose(item)}</p>
         ${reviewSummary(item)}
         ${changes ? `<p class="revision-note">${summary.filter(c=>c.after).length} replaced · ${summary.filter(c=>!c.after).length} removed · ${countLabel(item.changes.length-summary.length,"dependent claim")} rechecked</p>` : ""}
@@ -887,7 +902,6 @@
       const id = card.dataset.answer;
       const item = savedAnswers.find(s=>s.audit_log_id===id);
       const action = button.dataset.action;
-      const status = card.querySelector(".action-status");
       if (button.dataset.version) {
         const target = card.querySelector(".previous-version");
         if (target.dataset.id === button.dataset.version && !target.hidden) {
@@ -923,8 +937,18 @@
       busyAnswers.add(id);
       const copies = document.querySelectorAll(`[data-answer="${id}"]`);
       copies.forEach(el=>el.querySelectorAll("[data-action]").forEach(b=>b.disabled=true));
-      status.className = "status action-status";
-      status.textContent = action==="verify" ? "Separating claims, checking evidence and reviewing citations…" : "Correcting flagged claims and rechecking dependencies…";
+      function showProgress(message, failed=false) {
+        for (const el of document.querySelectorAll(`[data-answer="${id}"]`)) {
+          const progress = el.querySelector(".action-status");
+          progress.className = "status action-status" + (failed ? " error" : "");
+          progress.textContent = message;
+          if (action==="verify") {
+            el.querySelector(".verifier-name").textContent = failed ? "Check failed" : "Checking…";
+            if (failed) el.querySelector('[data-action="verify"]').textContent = "Retry verification";
+          }
+        }
+      }
+      showProgress(action==="verify" ? "Separating claims, checking evidence and reviewing citations…" : "Correcting flagged claims and rechecking dependencies…");
       try {
         const result = await api(sessionUrl(`/answers/${id}/${action}`),{method:"POST"});
         savedAnswers = savedAnswers.map(s=>s.audit_log_id===id ? result : s);
@@ -941,11 +965,11 @@
         if (card.isConnected) (historyCard || card).scrollIntoView({block:"start"});
         renderOverview();
       } catch (error) {
-        status.className = "status action-status error";
-        status.textContent = error.message;
+        if (action==="verify") item.verification_error = error.message;
+        showProgress(error.message, true);
       } finally {
         busyAnswers.delete(id);
-        copies.forEach(el=>el.querySelectorAll("[data-action]").forEach(b=>b.disabled=false));
+        document.querySelectorAll(`[data-answer="${id}"] [data-action]`).forEach(b=>b.disabled=false);
       }
     });
     const historyLabel = item => `${new Date(item.created_at).toLocaleString()} · ${stageNames[item.stage]} · ${countLabel(item.segments.length,item.stage === "draft" ? "sentence" : "claim")}`;

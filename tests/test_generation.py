@@ -15,11 +15,11 @@ def test_chat_json_reports_provider_http_error(monkeypatch) -> None:
             429,
             "Too Many Requests",
             {},
-            BytesIO(b'{"error":{"message":"Quota exceeded"}}'),
+            BytesIO(b'{"error":{"message":"Quota exceeded test-key"}}'),
         )
 
     monkeypatch.setattr(generation, "urlopen", reject_request)
-    with pytest.raises(ModelServiceError, match="HTTP 429: Quota exceeded"):
+    with pytest.raises(ModelServiceError, match="HTTP 429: Quota exceeded") as error:
         generation.chat_json(
             api_base="https://openrouter.ai/api/v1",
             api_key="test-key",
@@ -27,6 +27,7 @@ def test_chat_json_reports_provider_http_error(monkeypatch) -> None:
             system="system",
             user="user",
         )
+    assert "test-key" not in str(error.value)
 
 
 class _FakeResponse:
@@ -74,6 +75,50 @@ def test_openrouter_falls_back_to_plain_json_when_schema_unsupported(monkeypatch
     )
     assert formats == ["json_schema", "json_object"]
     assert result == {"verdict": "supported", "_model_used": "google/gemma-4-31b-it:free"}
+
+
+def test_truncated_verification_is_reported_without_repeating_the_request(monkeypatch):
+    calls = []
+
+    def truncated(*args, **kwargs):
+        calls.append(1)
+        return {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}
+
+    monkeypatch.setattr(generation, "_send_with_retries", truncated)
+    with pytest.raises(ModelServiceError, match="output token limit"):
+        generation.chat_json(
+            api_base="http://local.test", api_key=None, model="checker", system="s", user="u"
+        )
+    assert len(calls) == 1
+
+
+def test_liquid_retries_truncation_once_with_shorter_instructions(monkeypatch):
+    calls = []
+
+    def send(request):
+        calls.append(json.loads(request.data))
+        if len(calls) == 1:
+            return {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}
+        return {
+            "model": "liquid/lfm-3-1.7b:free",
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"results":[]}'}}],
+        }
+
+    monkeypatch.setattr(generation, "_send_with_retries", send)
+    result = generation.chat_json(
+        api_base="https://openrouter.ai/api/v1",
+        api_key="fake",
+        model="liquid/lfm-3-1.7b:free",
+        system="Verify claims.",
+        user="evidence",
+        response_schema={"type": "object"},
+    )
+    first, second = calls
+    assert first["reasoning"] == {"effort": "low"}
+    assert first["messages"][0] != second["messages"][0]
+    assert first["messages"][1] == second["messages"][1]
+    assert first["response_format"] == second["response_format"]
+    assert result["_model_used"] == "liquid/lfm-3-1.7b:free"
 
 
 def test_empty_model_reply_is_retried_then_reported(monkeypatch) -> None:

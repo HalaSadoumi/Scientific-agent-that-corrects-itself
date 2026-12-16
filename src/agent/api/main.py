@@ -37,8 +37,8 @@ from agent.answers import (
     valid_ids,
     verification_hits,
 )
-from agent.config import get_settings
-from agent.generation import ModelServiceError, chat_json
+from agent.config import GROQ_BASE, get_settings
+from agent.generation import ModelServiceError, chat_json, gemini_json
 from agent.ingestion.pipeline import (
     SUPPORTED_TYPES,
     _tesseract_command,
@@ -103,6 +103,14 @@ def prometheus_metrics() -> Response:
     if not getattr(get_settings(), "metrics_enabled", True):
         raise HTTPException(status_code=404, detail="Metrics are disabled")
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+def _chat_key(settings: Any) -> str | None:
+    # Keep the direct Groq credential scoped to the exact Groq API origin and path.
+    if (settings.llm_api_base or "").rstrip("/") == GROQ_BASE:
+        return getattr(settings, "groq_api_key", None)
+    key: str | None = settings.llm_api_key
+    return key
 
 
 def _model_fallbacks(value: str | None) -> list[str] | None:
@@ -310,10 +318,12 @@ def capabilities() -> dict[str, Any]:
     settings = get_settings()
     return {
         "generation_enabled": bool(
-            settings.llm_api_base and settings.llm_api_key and settings.llm_model
+            settings.llm_api_base and _chat_key(settings) and settings.llm_model
         ),
         "generation_model": settings.llm_model,
         "verification_model": settings.verification_model,
+        "verification_backups": _model_fallbacks(settings.verification_model_fallbacks) or [],
+        "gemini_configured": bool(getattr(settings, "gemini_api_key", None)),
         "embedding_backend": selected_backend(settings),
         "graph_enabled": graph_enabled(settings),
         "ocr_enabled": settings.ocr_enabled,
@@ -753,7 +763,22 @@ def scholarly_search(
 def _model_identity(name: str) -> str:
     # Free and paid routes to the same underlying model share an identity.
     name = name.strip().casefold().split(":", 1)[0]
-    return "" if name in {"openrouter/free", "openrouter/auto", "auto", "unknown"} else name
+    if name.startswith(("openrouter/", "~")) or name in {"auto", "unknown"}:
+        return ""
+    return name
+
+
+def _writer_fallbacks(settings: Any) -> list[str] | None:
+    reserved = {_model_identity(settings.verification_model or ""), ""}
+    reserved.update(
+        _model_identity(name)
+        for name in _model_fallbacks(getattr(settings, "verification_model_fallbacks", None)) or []
+    )
+    return [
+        name
+        for name in _model_fallbacks(settings.llm_model_fallbacks) or []
+        if _model_identity(name) not in reserved
+    ] or None
 
 
 def _check_batch(
@@ -769,7 +794,8 @@ def _check_batch(
     accepted: dict[str, AnswerSegment] = {}
     writer = _model_identity(generation_model)
     excluded = {writer, _model_identity(other_writer or ""), _model_identity(decomposer or "")}
-    for _ in range(3):
+    errors: list[str] = []
+    for attempt in range(3):
         if not pending or not chain or not writer:
             break
         payload = json.dumps(
@@ -785,29 +811,43 @@ def _check_batch(
                     }
                     for c in pending.values()
                 ]
-            }
+            },
+            ensure_ascii=False,
         )
         model = chain[0]
         try:
             with metrics.timed(metrics.LLM_LATENCY, role="verification", model=model):
-                data = chat_json(
-                    api_base=settings.llm_api_base,
-                    api_key=settings.llm_api_key,
-                    model=model,
-                    model_fallbacks=chain[1:] or None,
-                    system=VERIFIER_PROMPT,
-                    user=payload,
-                    response_schema=BATCH_VERIFICATION_SCHEMA,
-                )
+                if model.startswith("gemini-"):
+                    data = gemini_json(
+                        api_key=getattr(settings, "gemini_api_key", None),
+                        model=model,
+                        system=VERIFIER_PROMPT,
+                        user=payload,
+                        response_schema=BATCH_VERIFICATION_SCHEMA,
+                    )
+                else:
+                    if not _chat_key(settings):
+                        raise ModelServiceError("Missing generation provider API key")
+                    data = chat_json(
+                        api_base=settings.llm_api_base,
+                        api_key=_chat_key(settings),
+                        model=model,
+                        model_fallbacks=chain[1:] or None,
+                        system=VERIFIER_PROMPT,
+                        user=payload,
+                        response_schema=BATCH_VERIFICATION_SCHEMA,
+                    )
         except ModelServiceError as exc:
             metrics.LLM_ERRORS.labels("verification", model).inc()
-            if not attempts or "HTTP 429" in str(exc):
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Independent claim verification with {model} failed: {exc}",
-                ) from exc
-            attempts.append(VerificationAttempt(outcome="provider_error"))
-            break
+            attempts.append(VerificationAttempt(model=model, outcome="provider_error"))
+            errors.append(f"{model} failed: {exc}")
+            if len(chain) > 1 and attempt < 2:
+                chain = chain[1:]
+                continue
+            raise HTTPException(
+                status_code=502,
+                detail="Independent claim verification failed. " + " | ".join(errors),
+            ) from exc
 
         used = str(data.get("_model_used") or "")
         identity = _model_identity(used)
@@ -816,8 +856,8 @@ def _check_batch(
                 "same_model" if identity else "unknown_model"
             )
             attempts.append(VerificationAttempt(model=used or None, outcome=outcome))
-            # Prefer another configured route. A free router can resample even if alone.
-            chain = chain[1:] + chain[:1]
+            # Never accept the provider's response on trust, even for a pinned ID.
+            chain = chain[1:] or chain
             continue
 
         attempts.append(VerificationAttempt(model=used, outcome="independent"))
@@ -865,6 +905,9 @@ def _check_batch(
             review_citations(segment, passages, item.get("citation_checks"))
             accepted[claim["id"]] = segment
             del pending[claim["id"]]
+        # Retain valid verdicts and send only omitted claims to the backup.
+        if pending and len(chain) > 1:
+            chain = chain[1:]
 
     for claim in pending.values():
         accepted[claim["id"]] = AnswerSegment(
@@ -941,10 +984,14 @@ def _next_version(
 @app.post("/sessions/{session_id}/draft")
 def draft_answer(session_id: UUID, request: AnswerRequest) -> AnswerResponse:
     settings = get_settings()
-    if not settings.llm_api_base or not settings.llm_api_key or not settings.llm_model:
+    if not settings.llm_api_base or not _chat_key(settings) or not settings.llm_model:
         raise HTTPException(
             status_code=503,
-            detail="Configure LLM_API_BASE, LLM_API_KEY, and LLM_MODEL to generate answers",
+            detail=(
+                "Set GROQ_API_KEY in .env and restart the API to generate answers."
+                if (settings.llm_api_base or "").rstrip("/") == GROQ_BASE
+                else "Configure LLM_API_BASE, LLM_API_KEY, and LLM_MODEL to generate answers"
+            ),
         )
     hits, answer_route = _retrieve(session_id, request.question, 10)
     sources: dict[str, dict[str, Any]] = {}
@@ -996,6 +1043,10 @@ def draft_answer(session_id: UUID, request: AnswerRequest) -> AnswerResponse:
         "Name the subject of each measurement. One atomic assertion per sentence. "
         "Give each observation, model prediction, and inference its own sentence. Do not "
         "join claims with conjunctions. Keep a measured value and its uncertainty together. "
+        "Copy numerical uncertainty signs exactly, including ± and −. "
+        "For multi-part questions, give each part a direct answer. Reserve the final "
+        "sentence for the requested physical implication, naming the subject explicitly. "
+        "Combine a comparison with the predicted value rather than repeating that value. "
         "Cite the exact passage reporting that value, not a neighboring passage. "
         "Preserve scientific uncertainty. Use 'favor', 'suggest' or 'are consistent with' "
         "for interpretations. Mention viable alternatives when relevant. Never present a "
@@ -1008,17 +1059,24 @@ def draft_answer(session_id: UUID, request: AnswerRequest) -> AnswerResponse:
         "individually checkable sentence), citations (one or two exact evidence IDs), and "
         "depends_on (IDs of earlier sentences needed for this conclusion or context, "
         "numbered c1, c2, etc. by position, or [] for independent statements). "
-        "Keep the meaning clear if a sentence is read alone. Never invent evidence."
+        "Keep the meaning clear if a sentence is read alone. Never invent evidence. "
+        "For a question with multiple parts, state the answer to the last part explicitly, "
+        "using the subject noun from that part. If it asks what the findings imply about a "
+        "specific object or property, state what the evidence favors or disfavors about it. "
+        "Keep alternative explanations qualified. Use one sentence for each requested "
+        "comparison, without repeating the reference value in a separate sentence."
     )
     try:
         with metrics.timed(metrics.LLM_LATENCY, role="generation", model=settings.llm_model):
             draft = chat_json(
                 api_base=settings.llm_api_base,
-                api_key=settings.llm_api_key,
+                api_key=_chat_key(settings),
                 model=settings.llm_model,
-                model_fallbacks=_model_fallbacks(settings.llm_model_fallbacks),
+                model_fallbacks=_writer_fallbacks(settings),
                 system=system_prompt,
-                user=json.dumps({"question": request.question, "evidence": evidence}),
+                user=json.dumps(
+                    {"question": request.question, "evidence": evidence}, ensure_ascii=False
+                ),
                 response_schema=ANSWER_SCHEMA,
             )
     except ModelServiceError as exc:
@@ -1112,11 +1170,11 @@ def _atomic_claims(content: AnswerContent) -> list[AnswerSegment]:
             with metrics.timed(metrics.LLM_LATENCY, role="decomposition", model=settings.llm_model):
                 data = chat_json(
                     api_base=settings.llm_api_base,
-                    api_key=settings.llm_api_key,
+                    api_key=_chat_key(settings),
                     model=settings.llm_model,
-                    model_fallbacks=_model_fallbacks(settings.llm_model_fallbacks),
+                    model_fallbacks=_writer_fallbacks(settings),
                     system=SPLIT_PROMPT,
-                    user=json.dumps(payload),
+                    user=json.dumps(payload, ensure_ascii=False),
                     response_schema=SPLIT_SCHEMA,
                 )
             used = str(data.get("_model_used") or "")
@@ -1139,23 +1197,26 @@ def _check_segments(
     segments: list[AnswerSegment],
 ) -> list[AnswerSegment]:
     settings = get_settings()
-    if not settings.verification_model or settings.verification_model == settings.llm_model:
-        raise HTTPException(503, "Configure a separate VERIFICATION_MODEL for independent checks")
-    excluded = {_model_identity(content.generation_model)}
-    if content.correction_model:
-        excluded.add(_model_identity(content.correction_model))
-    if content.decomposition_model:
-        excluded.add(_model_identity(content.decomposition_model))
-    chain = [
-        name
-        for name in dict.fromkeys(
-            [
-                settings.verification_model,
-                *(_model_fallbacks(settings.verification_model_fallbacks) or []),
-            ]
+    if not _model_identity(content.generation_model):
+        raise HTTPException(503, "Unknown draft model. Regenerate before verifying.")
+    # A dynamic router could pick the writer even if its route name is different.
+    excluded = {
+        _model_identity(name or "")
+        for name in (
+            None,
+            settings.llm_model,
+            content.generation_model,
+            content.correction_model,
+            content.decomposition_model,
         )
-        if _model_identity(name) not in excluded
+    }
+    candidates = [
+        settings.verification_model or "",
+        *(_model_fallbacks(settings.verification_model_fallbacks) or []),
     ]
+    chain = [name for name in dict.fromkeys(candidates) if _model_identity(name) not in excluded]
+    if not chain:
+        raise HTTPException(503, "Configure an explicit, independent VERIFICATION_MODEL.")
     claims = [
         {
             **segment.model_dump(include={"id", "text", "citations", "depends_on", "origin_id"}),
@@ -1200,8 +1261,23 @@ def verify_answer(session_id: UUID, audit_id: UUID) -> AnswerResponse:
     content = _next_version(session_id, audit_id, "draft")
     if isinstance(content, AnswerResponse):
         return content
-    content.segments = _atomic_claims(content)
-    checked = _check_segments(session_id, content, content.segments)
+    try:
+        content.segments = _atomic_claims(content)
+        checked = _check_segments(session_id, content, content.segments)
+        if any(not segment.independent_verification for segment in checked):
+            raise HTTPException(
+                502, "The verifier did not return independent verdicts for all claims."
+            )
+    except HTTPException as exc:
+        if exc.status_code in (502, 503):
+            # Append a diagnostic without consuming the draft's one successor ID.
+            _catalog().add_audit(
+                session_id,
+                "verification_failed",
+                {"draft_id": str(audit_id), "error": str(exc.detail)[:700]},
+                datetime.now(UTC).isoformat(),
+            )
+        raise
     content.segments = checked
     content.stage = "verified"
     _set_verifiers(content)
@@ -1256,7 +1332,7 @@ def _propose_repairs(
     targets: list[AnswerSegment],
 ) -> dict[str, AnswerSegment]:
     settings = get_settings()
-    if not settings.llm_api_base or not settings.llm_api_key or not settings.llm_model:
+    if not settings.llm_api_base or not _chat_key(settings) or not settings.llm_model:
         raise HTTPException(503, "Configure the answer model before requesting a correction")
     evidence = {s.id: _evidence_for(session_id, content, s.text) for s in targets}
     payload = {
@@ -1270,11 +1346,11 @@ def _propose_repairs(
         with metrics.timed(metrics.LLM_LATENCY, role="correction", model=settings.llm_model):
             data = chat_json(
                 api_base=settings.llm_api_base,
-                api_key=settings.llm_api_key,
+                api_key=_chat_key(settings),
                 model=settings.llm_model,
-                model_fallbacks=_model_fallbacks(settings.llm_model_fallbacks),
+                model_fallbacks=_writer_fallbacks(settings),
                 system=PATCH_PROMPT,
-                user=json.dumps(payload),
+                user=json.dumps(payload, ensure_ascii=False),
                 response_schema=PATCH_SCHEMA,
             )
     except ModelServiceError as exc:
@@ -1364,7 +1440,9 @@ def query_history(
     session_id: UUID,
     limit: int | None = Query(default=None, ge=1, le=100),
 ) -> QueryHistoryResponse:
-    entries = _catalog().list_answer_history(session_id, limit)
+    catalog = _catalog()
+    entries = catalog.list_answer_history(session_id, limit)
+    failures = catalog.verification_failures(session_id)
     return QueryHistoryResponse(
         session_id=session_id,
         items=[
@@ -1372,6 +1450,7 @@ def query_history(
                 session_id=session_id,
                 audit_log_id=entry["id"],
                 created_at=entry["created_at"],
+                verification_error=failures.get(str(entry["id"])),
                 **entry["details"],
             )
             for entry in entries

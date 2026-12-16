@@ -1,4 +1,4 @@
-"""Optional OpenAI-compatible answer generation and claim verification client."""
+"""Clients for OpenAI-compatible generation and native Gemini verification."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 import re
 import time
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException as HTTPClientError
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -46,6 +47,51 @@ def _strip_code_fence(content: str) -> str:
         text = text.partition("\n")[2]
         text = text.rsplit("```", 1)[0]
     return text.strip()
+
+
+def gemini_json(
+    *, api_key: str | None, model: str, system: str, user: str, response_schema: dict[str, Any]
+) -> dict[str, Any]:
+    """Request one structured verdict batch. Let the backup handle provider failures."""
+    if not api_key:
+        raise ModelServiceError("GEMINI_API_KEY is missing")
+    if not re.fullmatch(r"gemini-[a-zA-Z0-9.-]+", model):
+        raise ModelServiceError("Invalid Gemini model ID")
+    payload = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": response_schema,
+        },
+    }
+    request = Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+    )
+    try:
+        with urlopen(request, timeout=25) as response:
+            body = json.loads(response.read())
+        candidate = body["candidates"][0]
+        if candidate.get("finishReason") != "STOP":
+            raise ModelServiceError("Gemini did not complete the verification response")
+        parts = candidate["content"]["parts"]
+        content = "".join(p["text"] for p in parts if not p.get("thought"))
+        result = json.loads(_strip_code_fence(content))
+        if not isinstance(result, dict):
+            raise ModelServiceError("Gemini returned an invalid verification object")
+        # Only the provider envelope can identify the responding model.
+        version = body.get("modelVersion")
+        result["_model_used"] = version.strip() if isinstance(version, str) else ""
+        return result
+    except HTTPError as exc:
+        exc.close()
+        raise ModelServiceError(f"Gemini returned HTTP {exc.code}: {exc.reason}") from exc
+    except (OSError, HTTPClientError) as exc:
+        raise ModelServiceError("Gemini timed out or could not be reached") from exc
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ModelServiceError("Gemini returned an invalid or empty response") from exc
 
 
 def _send_with_retries(request: Request) -> Any:
@@ -134,9 +180,13 @@ def _chat_json_once(
         if openrouter and model_fallbacks
         else {"model": model}
     )
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    liquid = openrouter and model == "liquid/lfm-3-1.7b:free" and not model_fallbacks
 
-    def build_request(strict: bool) -> Request:
+    def build_request(strict: bool, *, concise: bool = False) -> Request:
+        prompt = system
+        if concise:
+            prompt += " Be concise. Give short verdict notes and citation reasons."
+        messages = [{"role": "system", "content": prompt}, {"role": "user", "content": user}]
         options: dict[str, Any] = {}
         response_format: dict[str, Any] = {"type": "json_object"}
         if strict and response_schema:
@@ -153,9 +203,16 @@ def _chat_json_once(
         if groq and model.startswith("qwen/"):
             # Keep Qwen's reasoning out of the answer text so it stays valid JSON.
             options["reasoning_format"] = "hidden"
+            if model == "qwen/qwen3.8-27b":
+                options["reasoning_effort"] = "none"
+        if groq and model == "openai/gpt-oss-120b":
+            options["reasoning_effort"] = "low"
+        if liquid:
+            # This endpoint requires reasoning. Leave room for the actual verdicts.
+            options["reasoning"] = {"effort": "low"}
         payload = {
             **model_options,
-            "temperature": 0,
+            "temperature": 0.2 if concise else 0,
             "response_format": response_format,
             "messages": messages,
             **options,
@@ -177,11 +234,25 @@ def _chat_json_once(
                     exc.close()
                     continue
                 raise
-        content = body["choices"][0]["message"].get("content")
-        if not isinstance(content, str) or not content.strip():
-            # Free models under load sometimes return an empty message; ask once more.
-            body = _send_with_retries(request)
-            content = body["choices"][0]["message"].get("content")
+        for attempt in range(2):
+            if attempt:
+                # Retry a transient empty message once, but never repeat a truncated call.
+                body = _send_with_retries(request)
+            choice = body["choices"][0]
+            if choice.get("finish_reason") == "length":
+                if not attempt and liquid:
+                    # Keep the same schema and evidence for the shorter second pass.
+                    request = build_request(strict, concise=True)
+                    continue
+                raise ModelServiceError(
+                    f"{body.get('model') or model} reached its output token limit "
+                    "before completing the response"
+                )
+            content = choice["message"].get("content")
+            if isinstance(content, str) and content.strip():
+                break
+            if liquid:
+                request = build_request(strict, concise=True)
         if not isinstance(content, str) or not content.strip():
             used = body.get("model", model) if isinstance(body, dict) else model
             raise ModelServiceError(
@@ -209,12 +280,15 @@ def _chat_json_once(
         error_headers: Any = exc.headers or {}
         if error_headers.get("X-RateLimit-Reset"):
             details.append(f"X-RateLimit-Reset={error_headers['X-RateLimit-Reset']}")
-        detail = "; ".join(details)[:500]
+        detail = "; ".join(details)
+        if api_key:
+            detail = detail.replace(api_key, "[redacted]")
+        detail = detail[:500]
         raise ModelServiceError(f"Model provider returned HTTP {exc.code}: {detail}") from exc
-    except (URLError, TimeoutError) as exc:
+    except (OSError, HTTPClientError) as exc:
         detail = str(exc.reason) if isinstance(exc, URLError) else "request timed out"
         raise ModelServiceError(f"Could not reach the model provider: {detail}") from exc
-    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ModelServiceError(
             "The language-model request failed or returned invalid JSON"
         ) from exc
