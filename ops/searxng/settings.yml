@@ -1,0 +1,20 @@
+# SearXNG for the agent's T3 (general web) evidence tier.
+# Reachable only from this computer (bound to 127.0.0.1 in docker-compose.yml).
+use_default_settings: true
+
+general:
+  instance_name: "SATCI web evidence"
+
+search:
+  safe_search: 1
+  # The agent reads results as JSON; the HTML page stays available for humans.
+  formats:
+    - html
+    - json
+
+server:
+  # Overridden by the SEARXNG_SECRET environment variable from .env.
+  secret_key: "set-SEARXNG_SECRET-in-.env"
+  # Only the local agent calls this instance, so bot limiting is unnecessary.
+  limiter: false
+  image_proxy: false

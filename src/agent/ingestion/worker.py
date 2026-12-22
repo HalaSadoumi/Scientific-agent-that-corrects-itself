@@ -56,9 +56,7 @@ async def _handle(redis: Redis, message_id: str, fields: dict[str, str]) -> None
             )
     else:
         metrics.INGESTION_JOBS.labels("completed").inc()
-        metrics.DOCUMENTS_INGESTED.labels(
-            result["parser"], result["source_tier"], "worker"
-        ).inc()
+        metrics.DOCUMENTS_INGESTED.labels(result["parser"], result["source_tier"], "worker").inc()
         metrics.CHUNKS_INGESTED.inc(result["chunk_count"])
         await redis.hset(
             job_key,

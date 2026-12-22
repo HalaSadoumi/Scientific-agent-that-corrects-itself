@@ -88,6 +88,7 @@
     .composer-foot { gap:16px; padding-top:10px; }
     .attach,.check-inline { gap:7px; cursor:pointer; color:var(--body); font-size:13px; min-height:32px; }
     .attach:hover,.check-inline:hover { color:var(--ink); }
+    .tier-picks { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
     .check-inline input { margin:0; cursor:pointer; }
     #send-question { margin-left:auto; width:32px; height:32px; border-radius:4px; background:var(--ink); color:var(--paper); }
     #send-question:hover,.btn.primary:hover { background:#38313f; }
@@ -389,7 +390,11 @@
             <textarea id="chat-question" aria-label="Ask an astronomy question" maxlength="2000" placeholder="Ask an astronomy question…" required></textarea>
             <div class="composer-foot">
               <button type="button" class="attach" id="attach" title="Choose files to process"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg>Add files</button>
-              <label class="check-inline" title="Include arXiv abstracts in the evidence"><input id="include-scholarly" type="checkbox"> Search arXiv</label>
+              <span class="tier-picks" role="group" aria-label="Extra evidence sources">
+                <label class="check-inline" title="T1 · arXiv and OpenAlex research papers"><input class="tier-pick" type="checkbox" value="scholarly"> Scholarly</label>
+                <label class="check-inline" title="T2 · Wikipedia reference articles"><input class="tier-pick" type="checkbox" value="reference"> Reference</label>
+                <label class="check-inline" title="T3 · General web pages via local SearXNG (variable reliability)"><input class="tier-pick" type="checkbox" value="web"> Web</label>
+              </span>
               <button type="submit" id="send-question" aria-label="Ask" title="Ask"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
             </div>
           </form>
@@ -693,17 +698,19 @@
       return ids.map(id => {
         const source = sources[id] || {};
         const chunk = source.chunk_order ?? Number(id.split(":").pop());
+        const tierNames = {t0_user:"T0 user", t1_scholarly:"T1 scholarly", t2_reference:"T2 reference", t3_web:"T3 web"};
+        const tier = tierNames[source.source_tier] || "";
         const label = source.filename
           ? `${source.filename} · Page ${source.page} · Chunk ${chunk}`
-          : source.title || id;
-        const link = source.url?.startsWith("https://")
-          ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">Open paper ↗</a>`
+          : [source.title || id, source.source].filter(Boolean).join(" · ");
+        const link = /^https?:\/\//.test(source.url || "")
+          ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">Open source ↗</a>`
           : "";
         const path = source.document_id && !source.text && Number.isInteger(chunk)
           ? sessionUrl(`/documents/${encodeURIComponent(source.document_id)}/chunks/${chunk}`)
           : "";
         return `<details class="passage" data-path="${escapeHtml(path)}">
-          <summary>${number ? `[${number}] ` : ""}${escapeHtml(label)}</summary>
+          <summary>${number ? `[${number}] ` : ""}${tier ? `<span class="badge">${escapeHtml(tier)}</span> ` : ""}${escapeHtml(label)}</summary>
           <p>${escapeHtml(source.text || (path ? "Loading passage…" : "Passage unavailable in this record."))}</p>
           ${link}
         </details>`;
@@ -866,7 +873,10 @@
       </div>`;
     }
     function widget(item) {
-      return `<section class="answer-widget" data-answer="${item.audit_log_id}">${renderVersion(item)}</section>`;
+      const tiers = answerSources(item);
+      const used = tiers.length ? `<p class="answer-meta">Extra sources: ${tiers.map(escapeHtml).join(", ")}</p>` : "";
+      const warned = (item.evidence_warnings||[]).map(w=>`<p class="status error">${escapeHtml(w)}</p>`).join("");
+      return `<section class="answer-widget" data-answer="${item.audit_log_id}">${used}${warned}${renderVersion(item)}</section>`;
     }
     function reveal(element) {
       element.open = true;
@@ -930,7 +940,7 @@
       if (action==="regenerate") {
         if (get("send-question").disabled) return;
         activate("chat");
-        await generate(item.question,item.include_scholarly);
+        await generate(item.question,answerSources(item));
         return;
       }
       if (busyAnswers.has(id)) return;
@@ -1008,7 +1018,13 @@
       renderHits(data.hits,get("evidence-results"));
       return data;
     }
-    async function generate(question,includeScholarly) {
+    function chosenSources(){return [...document.querySelectorAll(".tier-pick:checked")].map(box=>box.value);}
+    function answerSources(item){
+      const list=[...(item.external_sources||[])];
+      if (item.include_scholarly && !list.includes("scholarly")) list.unshift("scholarly");
+      return list;
+    }
+    async function generate(question,externalSources) {
       const log=get("chat-log");
       const user=document.createElement("div");
       user.className="user-bubble";
@@ -1025,7 +1041,7 @@
       try {
         const data=await api(sessionUrl("/draft"),{
           method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({question,include_scholarly:includeScholarly})
+          body:JSON.stringify({question,external_sources:externalSources})
         });
         lastRoute={query:question,method:data.retrieval_method,reason:data.route_reason};
         renderLastRoute();
@@ -1039,7 +1055,7 @@
           if (button.disabled) return;
           user.remove();
           block.remove();
-          generate(question,includeScholarly);
+          generate(question,externalSources);
         };
       } finally {button.disabled=false;}
     }
@@ -1215,13 +1231,13 @@
       event.preventDefault();
       const question = questionBox.value.trim();
       if (!question) return;
-      if (snapshot.document_count === 0 && !get("include-scholarly").checked) {
-        showToast("Add a file or select Search arXiv to find evidence.");
+      if (snapshot.document_count === 0 && !chosenSources().length) {
+        showToast("Add a file or tick Scholarly, Reference or Web to find evidence.");
         return;
       }
       questionBox.value="";
       resizeQuestion();
-      await generate(question,get("include-scholarly").checked);
+      await generate(question,chosenSources());
     });
     const linkParams = new URLSearchParams(location.search);
     const linkedSession = linkParams.get("session");

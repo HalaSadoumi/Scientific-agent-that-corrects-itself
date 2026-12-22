@@ -1,0 +1,160 @@
+import json
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from agent.api import main
+from agent.api.main import _requested_sources, app
+from agent.retrieval import external
+from agent.retrieval.scholar import ScholarServiceError
+
+
+def test_best_passage_trims_unrelated_banner_and_needs_two_terms() -> None:
+    text = (
+        "Overnight maintenance: all users must reset their password.\n"
+        "Cepheid variables pulsate with a period tied to luminosity.\n"
+        "Comparing that luminosity with apparent brightness gives the distance.\n"
+        "Subscribe to our newsletter."
+    )
+    passages = external.best_passages(text, "How do Cepheid variables give distance?")
+    assert passages == [
+        "Cepheid variables pulsate with a period tied to luminosity. "
+        "Comparing that luminosity with apparent brightness gives the distance."
+    ]
+    assert external.best_passages("Only one users word here.", "Cepheid users distance") == []
+
+
+def test_html_to_text_skips_scripts_and_navigation() -> None:
+    text, title = external.html_to_text(
+        "<html><head><title>Stars</title><script>steal()</script></head><body>"
+        "<nav>Home | About</nav><p>Stars fuse hydrogen.</p><footer>(c) site</footer></body></html>"
+    )
+    assert title == "Stars"
+    assert text == "Stars fuse hydrogen."
+
+
+def test_private_and_loopback_hosts_are_refused() -> None:
+    assert external._is_public_host("127.0.0.1") is False
+    assert external._is_public_host("192.168.1.10") is False
+    assert external._is_public_host("169.254.169.254") is False
+
+
+def test_requested_sources_maps_legacy_flag_and_orders_tiers() -> None:
+    assert _requested_sources(True, []) == ["scholarly"]
+    assert _requested_sources(False, ["web", "reference"]) == ["reference", "web"]
+    assert _requested_sources(True, ["scholarly", "web"]) == ["scholarly", "web"]
+
+
+def test_search_web_fetches_page_passage_and_falls_back_to_snippet(monkeypatch) -> None:
+    searx = {
+        "results": [
+            {"url": "https://example.org/a", "title": "A", "content": "snippet a"},
+            {"url": "https://example.org/a", "title": "dup", "content": "duplicate"},
+            {"url": "ftp://example.org/b", "title": "B", "content": "not http"},
+            {"url": "https://example.org/c", "title": "C", "content": "Cepheid distance snippet"},
+        ]
+    }
+
+    def fake_get(url, *, timeout=15, public_only=False, limit=0):
+        if "/search?" in url:
+            return json.dumps(searx).encode()
+        if url.endswith("/a"):
+            return b"<p>Cepheid variables reveal distance through their period.</p>"
+        raise external.ExternalSourceError("blocked")
+
+    monkeypatch.setattr(external, "_get", fake_get)
+    monkeypatch.setattr(external, "_is_public_host", lambda host: True)
+    items = external.search_web("Cepheid distance", 5, "http://searx.test", fetch_pages=3)
+    assert [i["url"] for i in items] == ["https://example.org/a", "https://example.org/c"]
+    assert items[0]["excerpt"] == "page passage"
+    assert items[1]["excerpt"] == "search snippet"
+    assert items[1]["text"] == "Cepheid distance snippet"
+    assert {i["source_tier"] for i in items} == {"t3_web"}
+
+
+def test_failing_services_become_warnings_not_errors(monkeypatch) -> None:
+    def broken_arxiv(query, limit):
+        raise ScholarServiceError("down")
+
+    def broken(*args, **kwargs):
+        raise external.ExternalSourceError("service down")
+
+    monkeypatch.setattr(external, "search_arxiv", broken_arxiv)
+    monkeypatch.setattr(external, "search_openalex", broken)
+    monkeypatch.setattr(external, "search_wikipedia", broken)
+    monkeypatch.setattr(external, "search_web", broken)
+    external._cache.clear()
+    settings = main.get_settings().model_copy(update={"external_cache_seconds": 0})
+    items, warnings = external.gather_external("q", ["scholarly", "reference", "web"], settings)
+    assert items == []
+    assert len(warnings) == 4
+
+
+def test_draft_uses_chosen_tiers_and_labels_evidence(tmp_path, monkeypatch) -> None:
+    settings = main.get_settings().model_copy(
+        update={
+            "data_dir": str(tmp_path),
+            "storage_backend": "sqlite",
+            "neo4j_uri": None,
+            "embedding_backend": "none",
+            "object_storage_backend": "local",
+            "llm_model": "writer",
+            "verification_model": "checker",
+            "llm_api_base": "http://local.test",
+            "llm_api_key": "test",
+            "mlflow_log_answers": False,
+        }
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    requested = []
+
+    def fake_gather(query, tiers, _settings, per_source=3):
+        requested.append(list(tiers))
+        return (
+            [
+                {
+                    "id": "wiki:Star#1",
+                    "title": "Star (Wikipedia)",
+                    "url": "https://w/Star",
+                    "text": "A star is a luminous plasma sphere.",
+                    "source": "Wikipedia",
+                    "source_tier": "t2_reference",
+                },
+            ],
+            ["SearXNG web search failed"],
+        )
+
+    seen_evidence = []
+
+    def fake_chat(**kwargs):
+        payload = json.loads(kwargs["user"])
+        seen_evidence.extend(payload["evidence"])
+        return {
+            "segments": [
+                {
+                    "text": "A star is a luminous plasma sphere.",
+                    "citations": ["wiki:Star#1"],
+                    "depends_on": [],
+                }
+            ]
+        }
+
+    monkeypatch.setattr(main, "gather_external", fake_gather)
+    monkeypatch.setattr(main, "chat_json", fake_chat)
+    response = TestClient(app).post(
+        f"/sessions/{uuid4()}/draft",
+        json={"question": "What is a star?", "external_sources": ["web", "reference"]},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert requested == [["reference", "web"]]
+    assert seen_evidence == [
+        {
+            "id": "wiki:Star#1",
+            "tier": "t2_reference",
+            "text": "Star (Wikipedia)\nA star is a luminous plasma sphere.",
+        }
+    ]
+    assert data["sources"]["wiki:Star#1"]["source_tier"] == "t2_reference"
+    assert data["external_sources"] == ["reference", "web"]
+    assert data["evidence_warnings"] == ["SearXNG web search failed"]

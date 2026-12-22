@@ -56,6 +56,18 @@ services:
       - garagedata:/var/lib/garage/data
       - ./garage.toml:/etc/garage.toml:ro
 
+  # Self-hosted metasearch for the T3 (general web) evidence tier. No API key.
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-dev-only-change-this-searxng-secret}
+      SEARXNG_BASE_URL: http://127.0.0.1:${SEARXNG_PORT:-8888}/
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
+    volumes:
+      - ./ops/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    restart: unless-stopped
+
   # --- MLOps (start with: docker compose --profile mlops up -d) ---------------
   mlflow:
     image: ghcr.io/mlflow/mlflow:v3.18.0

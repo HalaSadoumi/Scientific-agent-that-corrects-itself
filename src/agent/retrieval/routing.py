@@ -91,8 +91,7 @@ class QRouter:
         if len(available) > 1 and random.random() < self.epsilon:
             action = random.choice(available)
             reason = (
-                "Exploration step: sampling an available route "
-                "to learn from verified evidence."
+                "Exploration step: sampling an available route to learn from verified evidence."
             )
         else:
             action = max(available, key=lambda item: rows.get(item, 0.0))
@@ -139,9 +138,7 @@ def choose_route(query: str, *, embeddings: bool, graph: bool) -> Route:
     available = QRouter._available(embeddings, graph)
     if "hybrid" in available and _GRAPH_INTENT.search(query):
         action = "hybrid"
-    elif "graph" in available and (
-        _GRAPH_INTENT.search(query) or _EXACT_INTENT.search(query)
-    ):
+    elif "graph" in available and (_GRAPH_INTENT.search(query) or _EXACT_INTENT.search(query)):
         action = "graph"
     else:
         action = "vector"

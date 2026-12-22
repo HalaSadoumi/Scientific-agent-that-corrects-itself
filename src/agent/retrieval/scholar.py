@@ -9,13 +9,41 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+from agent.retrieval.planning import _STOPWORDS
+
+_QUESTION = {
+    "how",
+    "why",
+    "when",
+    "where",
+    "who",
+    "are",
+    "can",
+    "could",
+    "would",
+    "should",
+    "explain",
+    "describe",
+    "tell",
+    "about",
+    "this",
+    "that",
+    "these",
+    "those",
+    "from",
+}
+
 
 class ScholarServiceError(RuntimeError):
     """Raised when the scholarly metadata service cannot be queried."""
 
 
 def search_arxiv(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    search_terms = re.sub(r"\s+", " AND ", query.strip())
+    # Requiring every word (including "how", "do" and punctuation) usually matched
+    # nothing; search the first few meaningful terms instead.
+    words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9+.-]*", query) if len(w) > 2]
+    terms = [w for w in words if w.casefold() not in _STOPWORDS and w.casefold() not in _QUESTION]
+    search_terms = " AND ".join(terms[:6] or words[:6] or [query.strip()])
     url = (
         "https://export.arxiv.org/api/query?search_query=all:"
         f"{quote(search_terms, safe='')}&start=0&max_results={limit}&sortBy=relevance"

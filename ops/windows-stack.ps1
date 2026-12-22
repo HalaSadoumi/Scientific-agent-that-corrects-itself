@@ -1,7 +1,7 @@
 # Shared by start.ps1 and stop.ps1. Scope host processes to this checkout.
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $projectRoot '.venv\Scripts\python.exe'
-$services = @('garage', 'redis', 'redis-exporter', 'prometheus', 'grafana')
+$services = @('garage', 'redis', 'redis-exporter', 'prometheus', 'grafana', 'searxng')
 $hostsToManage = [ordered]@{
     api = '-m uvicorn agent.api.main:app --host 127.0.0.1 --port 8000'
     worker = '-m agent.ingestion.worker'

@@ -44,6 +44,9 @@ RETRIEVAL_LATENCY = Histogram(
     ["method"],
     buckets=_LATENCY_BUCKETS,
 )
+EXTERNAL_EVIDENCE = Counter(
+    "agent_external_evidence_total", "External evidence items used, by trust tier", ["tier"]
+)
 RETRIEVAL_CACHE = Counter("agent_retrieval_cache_total", "Retrieval cache lookups", ["result"])
 
 LLM_LATENCY = Histogram(

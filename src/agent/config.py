@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     neo4j_password: str | None = None
     neo4j_database: str = "neo4j"
 
+    # External evidence tiers (chosen per question): T1 scholarly (arXiv + OpenAlex),
+    # T2 reference (Wikipedia) and T3 general web (self-hosted SearXNG + page fetch).
+    searxng_url: str = "http://127.0.0.1:8888"
+    openalex_api_key: str | None = None
+    wikipedia_language: str = "en"
+    web_fetch_pages: int = Field(default=3, ge=0, le=8)
+    external_cache_seconds: int = Field(default=3600, ge=0)
+
     llm_api_base: str | None = None
     llm_api_key: str | None = Field(default=None, repr=False)
     groq_api_key: str | None = Field(default=None, repr=False)

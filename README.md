@@ -102,6 +102,19 @@ docker compose --profile mlops up -d mlflow prometheus grafana
 
 Tracking is best-effort: if MLflow is unreachable the answer or benchmark still completes.
 
+## Evidence sources and trust tiers
+
+Each question can draw on the session's documents (T0) plus any of three external tiers, chosen with the Scholarly / Reference / Web checkboxes in the chat (API: `"external_sources": ["scholarly", "reference", "web"]` on `/draft`):
+
+| Tier | Source | Setup |
+|---|---|---|
+| T0 user | Uploaded documents | none |
+| T1 scholarly | arXiv abstracts + OpenAlex published works | none (optional `OPENALEX_API_KEY`) |
+| T2 reference | Wikipedia passages matching the question | none |
+| T3 web | Local SearXNG search; the top `WEB_FETCH_PAGES` pages are fetched and reduced to their most relevant passage | `docker compose up -d searxng` (`start.ps1` starts it) |
+
+Both the drafting and the checking step search the chosen tiers independently, and every evidence item carries its tier so the models prefer higher-trust sources when they conflict. A failing source is reported on the answer card instead of failing the answer. Web page fetches refuse private, loopback and link-local addresses, and fetched text is treated as untrusted data. Questions sent to external tiers leave this computer (arXiv, OpenAlex, Wikipedia, and the search engines SearXNG queries).
+
 ## Common API calls
 
 Upload synchronously:
