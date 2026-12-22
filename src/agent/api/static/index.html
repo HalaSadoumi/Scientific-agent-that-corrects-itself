@@ -90,7 +90,6 @@
     .attach:hover,.check-inline:hover { color:var(--ink); }
     .tier-picks { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
     .verify-mode { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; width:100%; font-size:13px; color:var(--body); }
-    .verify-hint { color:#746981; font-size:12px; }
     .check-inline input { margin:0; cursor:pointer; }
     #send-question { margin-left:auto; width:32px; height:32px; border-radius:4px; background:var(--ink); color:var(--paper); }
     #send-question:hover,.btn.primary:hover { background:#38313f; }
@@ -793,10 +792,25 @@
               citationReview(segment, sources) :
               `<strong>Answer sources · Citation checks unavailable</strong>${renderEvidence(segment.citations, sources)}`}
             <strong>Verifier evidence</strong> ${renderEvidence(segment.verification_citations, sources)}
+            ${considered(segment, sources)}
             <strong>Verifier note</strong> ${escapeHtml(segment.verification_notes || "No note supplied")}
           </div>
         </article>`;
       }).join("");
+    }
+    function considered(segment, sources) {
+      const ids = segment.evidence_considered || [];
+      if (!ids.length) return "";
+      const groups = {};
+      for (const id of ids) {
+        const tier = (sources[id] || {}).source_tier || "t0_user";
+        (groups[tier] = groups[tier] || []).push(id);
+      }
+      const names = {t0_user:"documents", t1_scholarly:"scholarly", t2_reference:"reference", t3_web:"web"};
+      const counts = Object.entries(groups).map(([tier, list]) => `${list.length} from ${names[tier] || tier}`).join(", ");
+      return `<details class="considered"><summary><strong>Evidence the checker read</strong> · ${escapeHtml(counts)}</summary>
+        ${Object.entries(groups).map(([tier, list]) => `<p class="answer-meta">${escapeHtml(names[tier] || tier)}</p>${renderEvidence(list, sources)}`).join("")}
+      </details>`;
     }
     const busyAnswers = new Set();
     const stageNames = {draft:"Draft", verified:"Checked answer", corrected:"Corrected answer"};
@@ -852,12 +866,16 @@
       </div>`).join("");
       const summary = item.changes.filter(c=>c.action !== "rechecked");
       const actions = live ? `<div class="answer-actions">
-        ${draft ? `<div class="verify-mode" role="group" aria-label="Verification sources" title="What the independent checker searches for each claim. Leave all unticked for the classic check against uploaded documents only.">
-          <span>Check against: documents</span>
-          ${[["scholarly","Scholarly"],["reference","Reference"],["web","Web"]].map(([value,label])=>
-            `<label class="check-inline"><input class="verify-pick" type="checkbox" value="${value}" ${answerSources(item).includes(value) ? "checked" : ""}> ${label}</label>`).join("")}
-          <small class="verify-hint">${answerSources(item).length ? "Ticked = same as the answer. Untick all for classic." : "Nothing ticked = classic (documents only)."}</small>
-        </div>` : ""}
+        ${draft ? (() => {
+          const name = `verify-mode-${item.audit_log_id}`;
+          const web = answerSources(item).includes("web");
+          return `<div class="verify-mode" role="radiogroup" aria-label="Verification method">
+            <span>Verification:</span>
+            <label class="check-inline" title="The verification model checks each claim against your uploaded documents only"><input type="radio" name="${name}" value="classic" ${web ? "" : "checked"}> Classic (documents)</label>
+            <label class="check-inline" title="The verification model checks each claim against a fresh web search only, ignoring your documents"><input type="radio" name="${name}" value="web"> Web only</label>
+            <label class="check-inline" title="The verification model gets both your documents and a fresh web search for every claim"><input type="radio" name="${name}" value="both" ${web ? "checked" : ""}> Documents + Web</label>
+          </div>`;
+        })() : ""}
         ${draft ? `<button class="btn primary" data-action="verify">${error ? "Retry verification" : "Verify claims"}</button>` : ""}
         ${canCorrect ? '<button class="btn primary" data-action="correct">Correct unsupported claims</button>' : ""}
         ${item.segments.length ? '<button class="btn" data-action="copy">Copy</button>' : ""}
@@ -885,7 +903,8 @@
       const checkTiers = item.verification_mode === "classic" ? []
         : item.verification_mode === "custom" ? (item.verification_sources||[]) : tiers;
       const checkedWith = item.stage === "draft" ? ""
-        : `Checked against: ${checkTiers.length ? "documents + " + checkTiers.map(escapeHtml).join(", ") : "uploaded documents only (classic)"}`;
+        : `Verification: ${!checkTiers.length ? "classic (uploaded documents only)"
+            : (item.verification_documents === false ? "" : "documents + ") + checkTiers.map(escapeHtml).join(", ") + (item.verification_documents === false ? " only" : "")}`;
       const parts = [tiers.length ? `Extra sources: ${tiers.map(escapeHtml).join(", ")}` : "", checkedWith].filter(Boolean);
       const used = parts.length ? `<p class="answer-meta">${parts.join(" · ")}</p>` : "";
       const warned = (item.evidence_warnings||[]).map(w=>`<p class="status error">${escapeHtml(w)}</p>`).join("");
@@ -973,8 +992,9 @@
       }
       showProgress(action==="verify" ? "Separating claims, checking evidence and reviewing citations…" : "Correcting flagged claims and rechecking dependencies…");
       try {
-        const picks = [...card.querySelectorAll(".verify-pick:checked")].map(box=>box.value);
-        const verifyBody = picks.length ? {mode:"custom",external_sources:picks} : {mode:"classic"};
+        const method = card.querySelector('.verify-mode input[type="radio"]:checked')?.value || "classic";
+        const verifyBody = method === "classic" ? {mode:"classic"}
+          : {mode:"custom",external_sources:["web"],include_documents:method === "both"};
         const result = await api(sessionUrl(`/answers/${id}/${action}`),
           action==="verify"
             ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(verifyBody)}

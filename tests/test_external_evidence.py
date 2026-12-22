@@ -263,3 +263,70 @@ def test_documents_only_draft_can_be_checked_on_the_web(monkeypatch) -> None:
     content.verification_sources = ["web", "reference"]
     main._evidence_for(uuid4(), content, "Stars shine.")
     assert fetched == [["reference", "web"]]
+
+
+def _doc_hit():
+    return {
+        "document_id": "d1",
+        "page": 1,
+        "chunk_order": 0,
+        "filename": "paper.pdf",
+        "text": "OBe stars rotate rapidly.",
+        "source_tier": "t0_user",
+        "sha256": "0" * 64,
+    }
+
+
+def _web_item():
+    return {
+        "id": "web:abc",
+        "title": "T",
+        "url": "https://x",
+        "text": "OBe stars spin fast.",
+        "source": "x",
+        "source_tier": "t3_web",
+    }
+
+
+def test_documents_plus_web_gives_checker_both_and_web_only_skips_documents(monkeypatch):
+    monkeypatch.setattr(main, "gather_external", lambda q, t, s, per_source=3: ([_web_item()], []))
+    monkeypatch.setattr(main, "_retrieve", lambda session, text, limit: ([_doc_hit()], None))
+    both = _content("custom")
+    both.verification_sources = ["web"]
+    web_only = _content("custom")
+    web_only.verification_sources = ["web"]
+    web_only.verification_documents = False
+    tiers_both = [e["tier"] for e in main._evidence_for(uuid4(), both, "OBe stars rotate.")]
+    tiers_web = [e["tier"] for e in main._evidence_for(uuid4(), web_only, "OBe stars rotate.")]
+    assert tiers_both == ["t0_user", "t3_web"]
+    assert tiers_web == ["t3_web"]
+
+
+def test_claim_without_web_evidence_is_reported(monkeypatch):
+    monkeypatch.setattr(main, "gather_external", lambda q, t, s, per_source=3: ([], []))
+    monkeypatch.setattr(main, "_retrieve", lambda session, text, limit: ([_doc_hit()], None))
+    content = _content("custom")
+    content.verification_sources = ["web"]
+    main._evidence_for(uuid4(), content, "OBe stars rotate.")
+    assert content.evidence_warnings == [
+        "No web evidence was found for the claim: OBe stars rotate."
+    ]
+
+
+def test_empty_web_results_retry_keywords_and_are_never_cached(monkeypatch):
+    queries = []
+
+    def fake_get(url, *, timeout=15, public_only=False, limit=0):
+        queries.append(url)
+        return json.dumps({"results": [], "unresponsive_engines": [["google", "CAPTCHA"]]}).encode()
+
+    monkeypatch.setattr(external, "_get", fake_get)
+    external._cache.clear()
+    settings = main.get_settings().model_copy(update={"external_cache_seconds": 3600})
+    items, warnings = external.gather_external(
+        "Classical OBe stars are rapidly rotating.", ["web"], settings, 2
+    )
+    assert items == []
+    assert len(queries) == 2  # the full sentence, then its key terms
+    assert "unresponsive: google" in warnings[0]
+    assert not external._cache  # an empty result must not hide the web next time

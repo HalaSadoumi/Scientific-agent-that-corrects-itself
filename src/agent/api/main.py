@@ -206,6 +206,8 @@ class VerifyRequest(BaseModel):
 
     mode: Literal["same", "classic", "custom"] = "same"
     external_sources: list[Literal["scholarly", "reference", "web"]] = Field(default_factory=list)
+    # False = check against the external sources only (e.g. "web only").
+    include_documents: bool = True
 
 
 def _requested_sources(include_scholarly: bool, external: list[str]) -> list[str]:
@@ -945,6 +947,7 @@ def _check_batch(
                 text=claim["text"],
                 citations=claim["citations"],
                 verification_citations=citations,
+                evidence_considered=[source["id"] for source in claim["evidence"]],
                 verdict=verdict,
                 verification_notes=notes[:1000],
                 independent_verification=True,
@@ -969,6 +972,7 @@ def _check_batch(
             text=claim["text"],
             citations=claim["citations"],
             verification_citations=[],
+            evidence_considered=[source["id"] for source in claim["evidence"]],
             origin_id=claim.get("origin_id", ""),
             verdict="unverified",
             independent_verification=False,
@@ -1167,8 +1171,10 @@ def _verification_tiers(content: AnswerContent) -> list[str]:
 
 def _evidence_for(session_id: UUID, content: AnswerContent, text: str) -> list[dict[str, str]]:
     sources = content.sources
-    ranked, _ = _retrieve(session_id, text, 16)
-    claim_hits = verification_hits(text, ranked)
+    claim_hits: list[dict[str, Any]] = []
+    if content.verification_documents:
+        ranked, _ = _retrieve(session_id, text, 16)
+        claim_hits = verification_hits(text, ranked)
     verification_evidence: list[dict[str, str]] = []
     for hit in claim_hits:
         source_id = f"{hit['document_id']}:{hit['page']}:{hit['chunk_order']}"
@@ -1190,7 +1196,12 @@ def _evidence_for(session_id: UUID, content: AnswerContent, text: str) -> list[d
     tiers = _verification_tiers(content)
     # The checker re-searches each claim itself, so its evidence is independent of the
     # passages the drafting model saw.
+    before = len(verification_evidence)
     _add_external(text, tiers, 2, sources, verification_evidence, content.evidence_warnings)
+    if tiers and len(verification_evidence) == before:
+        note = f"No {'/'.join(tiers)} evidence was found for the claim: {text[:80]}"
+        if note not in content.evidence_warnings:
+            content.evidence_warnings.append(note)
     return verification_evidence
 
 
@@ -1307,9 +1318,13 @@ def verify_answer(
     choice = request or VerifyRequest()
     content.verification_mode = choice.mode
     content.verification_sources = _requested_sources(False, list(choice.external_sources))
+    content.verification_documents = choice.include_documents
     if choice.mode == "custom" and not content.verification_sources:
         content.verification_mode = "classic"
+        content.verification_documents = True
     has_documents = _catalog().session_snapshot(session_id).get("document_count")
+    if not content.verification_documents and not _verification_tiers(content):
+        raise HTTPException(422, "Choose at least one source for verification.")
     if not _verification_tiers(content) and not has_documents:
         raise HTTPException(
             422,

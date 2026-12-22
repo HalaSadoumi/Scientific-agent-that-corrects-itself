@@ -54,7 +54,9 @@ def _cached(kind: str, query: str, limit: int, ttl: int, fetch: Any) -> list[dic
         if hit and hit[0] > now:
             return [dict(item) for item in hit[1]]
     items: list[dict[str, Any]] = fetch()
-    if ttl:
+    # Never cache an empty result: it is usually a transient rate limit, and caching it
+    # silently hid the web from every later check of the same text.
+    if ttl and items:
         with _cache_lock:
             _cache[key] = (now + ttl, [dict(item) for item in items])
             if len(_cache) > 1024:
@@ -348,9 +350,9 @@ def search_wikipedia(query: str, limit: int, language: str = "en") -> list[dict[
 
 
 # --- T3 general web --------------------------------------------------------------
-def search_web(query: str, limit: int, searxng_url: str, fetch_pages: int) -> list[dict[str, Any]]:
+def _searxng(query: str, searxng_url: str) -> dict[str, Any]:
     try:
-        data = _get_json(
+        data: dict[str, Any] = _get_json(
             searxng_url.rstrip("/")
             + "/search?"
             + urlencode({"q": query, "format": "json", "language": "en", "safesearch": "1"}),
@@ -361,6 +363,22 @@ def search_web(query: str, limit: int, searxng_url: str, fetch_pages: int) -> li
             f"SearXNG web search failed at {searxng_url} ({exc}). Start it with "
             "`docker compose up -d searxng`."
         ) from exc
+    return data
+
+
+def search_web(query: str, limit: int, searxng_url: str, fetch_pages: int) -> list[dict[str, Any]]:
+    data = _searxng(query, searxng_url)
+    if not data.get("results"):
+        # Full claim sentences sometimes match nothing; retry with the key terms only.
+        keywords = " ".join(sorted(_terms(query), key=query.casefold().find)[:8])
+        if keywords and keywords != query:
+            data = _searxng(keywords, searxng_url)
+    if not data.get("results"):
+        engines = ", ".join(str(e[0]) for e in data.get("unresponsive_engines", [])) or "none"
+        raise ExternalSourceError(
+            "Web search returned no results (search engines may be rate-limiting; "
+            f"unresponsive: {engines}). Try again in a minute."
+        )
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
     for result in data.get("results", []):
