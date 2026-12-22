@@ -158,3 +158,108 @@ def test_draft_uses_chosen_tiers_and_labels_evidence(tmp_path, monkeypatch) -> N
     assert data["sources"]["wiki:Star#1"]["source_tier"] == "t2_reference"
     assert data["external_sources"] == ["reference", "web"]
     assert data["evidence_warnings"] == ["SearXNG web search failed"]
+
+
+def _content(mode):
+    from agent.answers import AnswerContent
+
+    return AnswerContent(
+        stage="draft",
+        question="What is a star?",
+        external_sources=["web"],
+        verification_mode=mode,
+        segments=[],
+        sources={},
+        generation_model="writer",
+    )
+
+
+def test_claim_evidence_follows_verification_mode(monkeypatch) -> None:
+    fetched = []
+
+    def fake_gather(query, tiers, _settings, per_source=3):
+        fetched.append(list(tiers))
+        return [
+            {
+                "id": "web:abc",
+                "title": "T",
+                "url": "https://x",
+                "text": "Stars shine.",
+                "source": "x",
+                "source_tier": "t3_web",
+            }
+        ], []
+
+    monkeypatch.setattr(main, "gather_external", fake_gather)
+    monkeypatch.setattr(main, "_retrieve", lambda session, text, limit: ([], None))
+    same = main._evidence_for(uuid4(), _content("same"), "Stars shine.")
+    classic = main._evidence_for(uuid4(), _content("classic"), "Stars shine.")
+    assert fetched == [["web"]]
+    assert [e["tier"] for e in same] == ["t3_web"]
+    assert classic == []
+
+
+def test_classic_verification_needs_uploaded_documents(tmp_path, monkeypatch) -> None:
+    settings = main.get_settings().model_copy(
+        update={
+            "data_dir": str(tmp_path),
+            "storage_backend": "sqlite",
+            "neo4j_uri": None,
+            "embedding_backend": "none",
+            "object_storage_backend": "local",
+            "llm_model": "writer",
+            "verification_model": "checker",
+            "llm_api_base": "http://local.test",
+            "llm_api_key": "test",
+            "mlflow_log_answers": False,
+        }
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        main,
+        "gather_external",
+        lambda q, t, s, per_source=3: (
+            [
+                {
+                    "id": "web:abc",
+                    "title": "T",
+                    "url": "https://x",
+                    "text": "Stars shine.",
+                    "source": "x",
+                    "source_tier": "t3_web",
+                }
+            ],
+            [],
+        ),
+    )
+    monkeypatch.setattr(
+        main,
+        "chat_json",
+        lambda **kw: {
+            "segments": [{"text": "Stars shine.", "citations": ["web:abc"], "depends_on": []}]
+        },
+    )
+    client = TestClient(app)
+    path = f"/sessions/{uuid4()}"
+    draft = client.post(path + "/draft", json={"question": "Q?", "external_sources": ["web"]})
+    assert draft.status_code == 200, draft.text
+    audit_id = draft.json()["audit_log_id"]
+    response = client.post(f"{path}/answers/{audit_id}/verify", json={"mode": "classic"})
+    assert response.status_code == 422
+    assert "uploaded documents only" in response.json()["detail"]
+
+
+def test_documents_only_draft_can_be_checked_on_the_web(monkeypatch) -> None:
+    fetched = []
+
+    def fake_gather(query, tiers, _settings, per_source=3):
+        fetched.append(list(tiers))
+        return [], []
+
+    monkeypatch.setattr(main, "gather_external", fake_gather)
+    monkeypatch.setattr(main, "_retrieve", lambda session, text, limit: ([], None))
+    content = _content("custom")
+    content.external_sources = []
+    content.verification_sources = ["web", "reference"]
+    main._evidence_for(uuid4(), content, "Stars shine.")
+    assert fetched == [["reference", "web"]]

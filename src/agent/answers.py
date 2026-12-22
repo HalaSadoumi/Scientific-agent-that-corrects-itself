@@ -60,6 +60,10 @@ class AnswerContent(BaseModel):
     # External trust tiers used for evidence: scholarly, reference, web.
     external_sources: list[str] = Field(default_factory=list)
     evidence_warnings: list[str] = Field(default_factory=list)
+    # How claims are checked: "same" re-searches the draft's tiers; "classic" uses the
+    # uploaded documents only; "custom" uses documents plus verification_sources.
+    verification_mode: Literal["same", "classic", "custom"] = "same"
+    verification_sources: list[str] = Field(default_factory=list)
     segments: list[AnswerSegment]
     sources: dict[str, dict[str, Any]]
     generation_model: str

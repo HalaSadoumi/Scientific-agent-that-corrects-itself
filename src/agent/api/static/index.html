@@ -89,6 +89,8 @@
     .attach,.check-inline { gap:7px; cursor:pointer; color:var(--body); font-size:13px; min-height:32px; }
     .attach:hover,.check-inline:hover { color:var(--ink); }
     .tier-picks { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
+    .verify-mode { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; width:100%; font-size:13px; color:var(--body); }
+    .verify-hint { color:#746981; font-size:12px; }
     .check-inline input { margin:0; cursor:pointer; }
     #send-question { margin-left:auto; width:32px; height:32px; border-radius:4px; background:var(--ink); color:var(--paper); }
     #send-question:hover,.btn.primary:hover { background:#38313f; }
@@ -850,6 +852,12 @@
       </div>`).join("");
       const summary = item.changes.filter(c=>c.action !== "rechecked");
       const actions = live ? `<div class="answer-actions">
+        ${draft ? `<div class="verify-mode" role="group" aria-label="Verification sources" title="What the independent checker searches for each claim. Leave all unticked for the classic check against uploaded documents only.">
+          <span>Check against: documents</span>
+          ${[["scholarly","Scholarly"],["reference","Reference"],["web","Web"]].map(([value,label])=>
+            `<label class="check-inline"><input class="verify-pick" type="checkbox" value="${value}" ${answerSources(item).includes(value) ? "checked" : ""}> ${label}</label>`).join("")}
+          <small class="verify-hint">${answerSources(item).length ? "Ticked = same as the answer. Untick all for classic." : "Nothing ticked = classic (documents only)."}</small>
+        </div>` : ""}
         ${draft ? `<button class="btn primary" data-action="verify">${error ? "Retry verification" : "Verify claims"}</button>` : ""}
         ${canCorrect ? '<button class="btn primary" data-action="correct">Correct unsupported claims</button>' : ""}
         ${item.segments.length ? '<button class="btn" data-action="copy">Copy</button>' : ""}
@@ -874,7 +882,12 @@
     }
     function widget(item) {
       const tiers = answerSources(item);
-      const used = tiers.length ? `<p class="answer-meta">Extra sources: ${tiers.map(escapeHtml).join(", ")}</p>` : "";
+      const checkTiers = item.verification_mode === "classic" ? []
+        : item.verification_mode === "custom" ? (item.verification_sources||[]) : tiers;
+      const checkedWith = item.stage === "draft" ? ""
+        : `Checked against: ${checkTiers.length ? "documents + " + checkTiers.map(escapeHtml).join(", ") : "uploaded documents only (classic)"}`;
+      const parts = [tiers.length ? `Extra sources: ${tiers.map(escapeHtml).join(", ")}` : "", checkedWith].filter(Boolean);
+      const used = parts.length ? `<p class="answer-meta">${parts.join(" · ")}</p>` : "";
       const warned = (item.evidence_warnings||[]).map(w=>`<p class="status error">${escapeHtml(w)}</p>`).join("");
       return `<section class="answer-widget" data-answer="${item.audit_log_id}">${used}${warned}${renderVersion(item)}</section>`;
     }
@@ -960,7 +973,12 @@
       }
       showProgress(action==="verify" ? "Separating claims, checking evidence and reviewing citations…" : "Correcting flagged claims and rechecking dependencies…");
       try {
-        const result = await api(sessionUrl(`/answers/${id}/${action}`),{method:"POST"});
+        const picks = [...card.querySelectorAll(".verify-pick:checked")].map(box=>box.value);
+        const verifyBody = picks.length ? {mode:"custom",external_sources:picks} : {mode:"classic"};
+        const result = await api(sessionUrl(`/answers/${id}/${action}`),
+          action==="verify"
+            ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(verifyBody)}
+            : {method:"POST"});
         savedAnswers = savedAnswers.map(s=>s.audit_log_id===id ? result : s);
         const historyCard = card.closest(".history-entry");
         for (const el of document.querySelectorAll(`[data-answer="${id}"]`)) {

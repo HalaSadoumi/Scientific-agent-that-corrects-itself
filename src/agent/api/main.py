@@ -196,6 +196,18 @@ class AnswerRequest(BaseModel):
     external_sources: list[Literal["scholarly", "reference", "web"]] = Field(default_factory=list)
 
 
+class VerifyRequest(BaseModel):
+    """What the independent checker searches for each claim.
+
+    same = the answer's own sources (documents + its external tiers, searched again per
+    claim); classic = uploaded documents only; custom = documents + external_sources,
+    which may differ from the draft's (e.g. check a documents-only draft on the web).
+    """
+
+    mode: Literal["same", "classic", "custom"] = "same"
+    external_sources: list[Literal["scholarly", "reference", "web"]] = Field(default_factory=list)
+
+
 def _requested_sources(include_scholarly: bool, external: list[str]) -> list[str]:
     """The external tiers to use; the older include_scholarly flag means scholarly."""
     chosen = set(external) | ({"scholarly"} if include_scholarly else set())
@@ -1145,6 +1157,14 @@ def draft_answer(session_id: UUID, request: AnswerRequest) -> AnswerResponse:
     )
 
 
+def _verification_tiers(content: AnswerContent) -> list[str]:
+    if content.verification_mode == "classic":
+        return []
+    if content.verification_mode == "custom":
+        return _requested_sources(False, content.verification_sources)
+    return _requested_sources(content.include_scholarly, content.external_sources)
+
+
 def _evidence_for(session_id: UUID, content: AnswerContent, text: str) -> list[dict[str, str]]:
     sources = content.sources
     ranked, _ = _retrieve(session_id, text, 16)
@@ -1167,7 +1187,7 @@ def _evidence_for(session_id: UUID, content: AnswerContent, text: str) -> list[d
         verification_evidence.append(
             {"id": source_id, "tier": hit.get("source_tier", "t0_user"), "text": hit["text"]}
         )
-    tiers = _requested_sources(content.include_scholarly, content.external_sources)
+    tiers = _verification_tiers(content)
     # The checker re-searches each claim itself, so its evidence is independent of the
     # passages the drafting model saw.
     _add_external(text, tiers, 2, sources, verification_evidence, content.evidence_warnings)
@@ -1278,10 +1298,24 @@ def _set_verifiers(content: AnswerContent) -> None:
 
 
 @app.post("/sessions/{session_id}/answers/{audit_id}/verify")
-def verify_answer(session_id: UUID, audit_id: UUID) -> AnswerResponse:
+def verify_answer(
+    session_id: UUID, audit_id: UUID, request: VerifyRequest | None = None
+) -> AnswerResponse:
     content = _next_version(session_id, audit_id, "draft")
     if isinstance(content, AnswerResponse):
         return content
+    choice = request or VerifyRequest()
+    content.verification_mode = choice.mode
+    content.verification_sources = _requested_sources(False, list(choice.external_sources))
+    if choice.mode == "custom" and not content.verification_sources:
+        content.verification_mode = "classic"
+    has_documents = _catalog().session_snapshot(session_id).get("document_count")
+    if not _verification_tiers(content) and not has_documents:
+        raise HTTPException(
+            422,
+            "Classic verification checks claims against uploaded documents only, and this "
+            "session has none. Upload a document or tick Scholarly, Reference or Web.",
+        )
     try:
         content.segments = _atomic_claims(content)
         checked = _check_segments(session_id, content, content.segments)
