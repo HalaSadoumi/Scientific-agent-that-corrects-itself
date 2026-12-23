@@ -84,7 +84,7 @@ class Settings(BaseSettings):
 
     # MLOps: Prometheus metrics and optional MLflow experiment tracking.
     metrics_enabled: bool = True
-    worker_metrics_port: int = 9101
+    worker_metrics_port: int = 19101
     mlflow_tracking_uri: str | None = None
     mlflow_experiment: str = "scientific-verification-agent"
     mlflow_log_answers: bool = False

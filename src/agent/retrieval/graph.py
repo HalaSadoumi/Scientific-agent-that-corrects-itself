@@ -40,6 +40,7 @@ _MESSIER = re.compile(
 # One pattern prevents counting Gaia twice in "Gaia DR3", or both a full name
 # and its abbreviation in a single mention. Avoid open-ended acronym matching.
 _NAMED = {
+    "LIGO": r"Laser Interferometer Gravitational[- ]Wave Observatory|LIGO",
     "JWST": r"James Webb Space Telescope|JWST",
     "HST": r"Hubble(?: Space Telescope)?|HST",
     "Spitzer": r"Spitzer(?: Space Telescope)?",
@@ -109,6 +110,8 @@ def extract_entities(text: str) -> list[str]:
         if planet and key not in {"ngc", "ic"}:
             name += " " + planet.lower()
         matches.append((match.start(), name))
+    for match in re.finditer(r"\bGW\s?(\d{6}(?:_\d{6})?)\b", text, re.I):
+        matches.append((match.start(), "GW" + match[1]))
     for match in _MESSIER.finditer(text):
         matches.append((match.start(), "M" + match[1]))
     for match in _NAME_PATTERN.finditer(text):
@@ -163,6 +166,8 @@ def _driver(settings: Any) -> Any:
         return GraphDatabase.driver(
             uri,
             auth=(str(settings.neo4j_user), str(settings.neo4j_password)),
+            max_transaction_retry_time=2,
+            connection_timeout=4,
             **driver_options,
         )
     except Exception as exc:
@@ -273,7 +278,15 @@ def _schema(session: Any) -> tuple[set[str], set[str]]:
     return labels, relationships
 
 
-def search(settings: Any, session_id: str, query: str, limit: int) -> list[dict[str, Any]]:
+def _scope_params(scope: str | tuple[str, ...]) -> dict[str, Any]:
+    if isinstance(scope, str):
+        return {"session_id": scope, "documents": []}
+    return {"session_id": None, "documents": list(scope)}
+
+
+def search(
+    settings: Any, session_id: str | tuple[str, ...], query: str, limit: int
+) -> list[dict[str, Any]]:
     """Search exact entity names and evidence-linked co-occurrences in the current session."""
     driver = _driver(settings)
     if driver is None:
@@ -298,8 +311,8 @@ def search(settings: Any, session_id: str, query: str, limit: int) -> list[dict[
         driver.close()
 
 
-def snapshot(settings: Any, session_id: str, limit: int = 160) -> dict[str, Any]:
-    """Return a small visualization snapshot for exactly one session."""
+def snapshot(settings: Any, session_id: str | tuple[str, ...], limit: int = 160) -> dict[str, Any]:
+    """Return a small visualization snapshot for a single chat or an explicit paper selection."""
     driver = _driver(settings)
     if driver is None:
         return {
@@ -318,7 +331,7 @@ def snapshot(settings: Any, session_id: str, limit: int = 160) -> dict[str, Any]
         driver.close()
 
 
-def _read_snapshot(tx: Any, session_id: str, limit: int) -> dict[str, Any]:
+def _read_snapshot(tx: Any, session_id: str | tuple[str, ...], limit: int) -> dict[str, Any]:
     labels, relationship_types = _schema(tx)
     if "AstroEntity" not in labels or "EvidenceChunk" not in labels:
         return {
@@ -332,10 +345,10 @@ def _read_snapshot(tx: Any, session_id: str, limit: int) -> dict[str, Any]:
         dict(row)
         for row in tx.run(
             """MATCH (e:AstroEntity)-[:MENTIONED_IN]->(c:EvidenceChunk)
-               WHERE c.session_id=$session_id
+               WHERE c.session_id=$session_id OR c.document_id IN $documents
                RETURN e.name AS id, e.name AS name, count(DISTINCT c) AS mentions
                ORDER BY mentions DESC, name LIMIT $limit""",
-            session_id=session_id,
+            **_scope_params(session_id),
             limit=limit,
         )
     ]
@@ -344,11 +357,12 @@ def _read_snapshot(tx: Any, session_id: str, limit: int) -> dict[str, Any]:
             dict(row)
             for row in tx.run(
                 """MATCH (a:AstroEntity)-[r:CO_OCCURS_WITH]->(b:AstroEntity)
-               MATCH (c:EvidenceChunk {id:r.evidence_id, session_id:$session_id})
+               MATCH (c:EvidenceChunk {id:r.evidence_id})
+               WHERE c.session_id=$session_id OR c.document_id IN $documents
                RETURN a.name AS source, b.name AS target, 'CO_OCCURS_WITH' AS type,
                       count(DISTINCT c) AS evidence_count
                ORDER BY evidence_count DESC LIMIT $limit""",
-                session_id=session_id,
+                **_scope_params(session_id),
                 limit=limit,
             )
         ]
@@ -364,16 +378,18 @@ def _read_snapshot(tx: Any, session_id: str, limit: int) -> dict[str, Any]:
     }
 
 
-def _read_evidence(tx: Any, session_id: str, terms: list[str], limit: int) -> list[dict[str, Any]]:
+def _read_evidence(
+    tx: Any, session_id: str | tuple[str, ...], terms: list[str], limit: int
+) -> list[dict[str, Any]]:
     result = tx.run(
         """MATCH (seed:AstroEntity)
            WHERE seed.key IN $terms
            OPTIONAL MATCH (seed)-[r:CO_OCCURS_WITH]-(neighbor:AstroEntity)
-           WHERE r.session_id=$session_id
+           WHERE r.session_id=$session_id OR split(r.evidence_id, ":")[0] IN $documents
            WITH collect(DISTINCT seed) + collect(DISTINCT neighbor) AS graph_entities
            UNWIND graph_entities AS e
            MATCH (e)-[:MENTIONED_IN]->(c:EvidenceChunk)
-           WHERE c.session_id=$session_id
+           WHERE c.session_id=$session_id OR c.document_id IN $documents
            WITH c, count(DISTINCT e) AS matched_entities,
                 count(DISTINCT CASE WHEN e.key IN $terms THEN e END) AS direct
            RETURN c.document_id AS document_id, c.filename AS filename, c.page AS page,
@@ -381,7 +397,7 @@ def _read_evidence(tx: Any, session_id: str, terms: list[str], limit: int) -> li
                   c.parser AS parser, c.source_tier AS source_tier,
                   toFloat(direct) + 0.01 * matched_entities AS score
            ORDER BY direct DESC, matched_entities DESC, c.chunk_order LIMIT $limit""",
-        session_id=session_id,
+        **_scope_params(session_id),
         terms=[term.lower() for term in terms],
         limit=limit,
     )
@@ -389,22 +405,64 @@ def _read_evidence(tx: Any, session_id: str, terms: list[str], limit: int) -> li
 
 
 def _read_evidence_by_mentions(
-    tx: Any, session_id: str, terms: list[str], limit: int
+    tx: Any, session_id: str | tuple[str, ...], terms: list[str], limit: int
 ) -> list[dict[str, Any]]:
     """Search entity mentions when the graph has not formed any relation edges yet."""
     result = tx.run(
         """MATCH (seed:AstroEntity)
            WHERE seed.key IN $terms
            MATCH (seed)-[:MENTIONED_IN]->(c:EvidenceChunk)
-           WHERE c.session_id=$session_id
+           WHERE c.session_id=$session_id OR c.document_id IN $documents
            WITH c, count(DISTINCT seed) AS matched_entities
            RETURN c.document_id AS document_id, c.filename AS filename, c.page AS page,
                   c.chunk_order AS chunk_order, c.text AS text, c.sha256 AS sha256,
                   c.parser AS parser, c.source_tier AS source_tier,
                   toFloat(matched_entities) AS score
            ORDER BY matched_entities DESC, c.chunk_order LIMIT $limit""",
-        session_id=session_id,
+        **_scope_params(session_id),
         terms=[term.lower() for term in terms],
         limit=limit,
     )
     return [dict(row) for row in result]
+
+
+def local_snapshot(rows: list[dict[str, Any]], limit: int = 160) -> dict[str, Any]:
+    """Derive the same mentions and co-occurrences when the graph server is offline."""
+    from collections import Counter
+    from itertools import combinations
+
+    mentions: Counter[str] = Counter()
+    links: Counter[tuple[str, str]] = Counter()
+    for row in rows:
+        names = sorted(extract_entities(row["text"]))
+        mentions.update(names)
+        links.update(combinations(names, 2))
+    shown = dict(mentions.most_common(limit))
+    entities = [{"id": n, "name": n, "mentions": count} for n, count in shown.items()]
+    relationships = [
+        {"source": a, "target": b, "type": "CO_OCCURS_WITH", "evidence_count": count}
+        for (a, b), count in links.most_common(limit)
+        if a in shown and b in shown
+    ]
+    return {
+        "enabled": True,
+        "local": True,
+        "entity_count": len(entities),
+        "relationship_count": len(relationships),
+        "entities": entities,
+        "relationships": relationships,
+    }
+
+
+def local_search(rows: list[dict[str, Any]], query: str, limit: int) -> list[dict[str, Any]]:
+    terms = {name.lower() for name in extract_entities(query)}
+    if not terms:
+        terms = set(query.lower().split())
+    passages = [(row, {n.lower() for n in extract_entities(row["text"])}) for row in rows]
+    neighbors = {n for _, names in passages if names & terms for n in names}
+    hits = []
+    for row, names in passages:
+        if names & neighbors:
+            score = len(names & terms) + 0.01 * len(names & neighbors)
+            hits.append({**row, "score": score})
+    return sorted(hits, key=lambda h: -h["score"])[:limit]

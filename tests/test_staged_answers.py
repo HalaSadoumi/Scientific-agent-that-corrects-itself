@@ -57,11 +57,29 @@ def test_staged_review_preserves_history_and_rechecks_only_dependencies(
     upload = client.post(path + "/inputs", files={"files": ("paper.txt", paper)})
     citation = upload.json()["documents"][0]["id"] + ":1:0"
 
+    request = {"question": "TRAPPIST-1 b?"}
+    if mode == "replace":
+        # Answer in another chat that already contains a conflicting paper.
+        path = f"/sessions/{uuid4()}"
+        other = client.post(
+            path + "/inputs",
+            files={
+                "files": (
+                    "paper.txt",
+                    b"TRAPPIST-1 b shows a brightness temperature of 900 K. EXCLUDED_PAPER",
+                )
+            },
+        )
+        excluded = other.raise_for_status().json()["documents"][0]["id"]
+        request["document_ids"] = [citation.split(":")[0]]
+
     calls = []
     checking_repair = False
 
     def respond(*, model, user, **kwargs):
         nonlocal checking_repair
+        if mode == "replace":
+            assert excluded not in user and "EXCLUDED_PAPER" not in user
         payload = json.loads(user)
         if "evidence" in payload:
             calls.append("draft")
@@ -129,9 +147,12 @@ def test_staged_review_preserves_history_and_rechecks_only_dependencies(
         }
 
     monkeypatch.setattr(main, "chat_json", respond)
-    draft = (
-        client.post(path + "/draft", json={"question": "TRAPPIST-1 b?"}).raise_for_status().json()
-    )
+    draft = client.post(path + "/draft", json=request).raise_for_status().json()
+    if mode == "replace":
+        selected = request["document_ids"][0]
+        assert draft["document_ids"] == [selected]
+        client.patch("/library/" + selected, json={"archived": True}).raise_for_status()
+        assert client.get(path + "/snapshot?documents=" + excluded).json()["document_count"] == 1
     assert calls == ["draft"]
     assert all(s["verdict"] == "pending" for s in draft["segments"])
     assert client.get(path + "/history").json()["items"] == [draft]
@@ -154,6 +175,8 @@ def test_staged_review_preserves_history_and_rechecks_only_dependencies(
     assert corrected["stage"] == "corrected"
     assert corrected["segments"][-2:] == checked["segments"][-2:]
     if mode == "replace":
+        assert corrected["document_ids"] == [selected]
+        assert {s["document_id"] for s in corrected["sources"].values()} == {selected}
         assert "503 K" in corrected["segments"][0]["text"]
     else:
         assert corrected["segments"][0]["id"] == "c2"
@@ -165,3 +188,44 @@ def test_staged_review_preserves_history_and_rechecks_only_dependencies(
     for prior in [draft, checked]:
         audit = client.get(path + "/audit/" + prior["audit_log_id"]).json()
         assert audit["details"]["segments"] == prior["segments"]
+
+
+def test_library_selection_and_restoration(tmp_path, monkeypatch):
+    settings = main.get_settings().model_copy(
+        update={
+            "data_dir": str(tmp_path),
+            "storage_backend": "sqlite",
+            "neo4j_uri": None,
+            "embedding_backend": "none",
+            "object_storage_backend": "local",
+        }
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    client = TestClient(app)
+    path = f"/sessions/{uuid4()}"
+    files = [
+        ("files", ("same.txt", f"Jupiter observations by {name}".encode()))
+        for name in ("Alpha", "Beta")
+    ]
+    upload = client.post(path + "/inputs", files=files).raise_for_status().json()
+    a, b = [d["id"] for d in upload["documents"]]
+    assert len(client.get("/library").json()["documents"]) == 2
+    assert client.get(path + "/snapshot").json()["document_count"] == 2
+    chat = f"/sessions/{uuid4()}"
+    for selected in ([a], [b], [a, b], [], [a]):
+        scope = "&documents=" + ",".join(selected)
+        hits = client.get(chat + "/retrieve?q=Jupiter" + scope).raise_for_status().json()["hits"]
+        assert {h["document_id"] for h in hits} == set(selected)
+        assert client.get(chat + "/snapshot?" + scope).json()["document_count"] == len(selected)
+    assert client.get(chat + "/snapshot?documents=" + str(uuid4())).status_code == 422
+    url = "/library/" + a
+    assert "Alpha" in client.get(url + "/preview").json()["passages"][0]["text"]
+    client.patch(url, json={"name": "Alpha"}).raise_for_status()
+    assert (
+        client.get(chat + "/snapshot?documents=" + a).json()["documents"][0]["filename"] == "Alpha"
+    )
+    client.patch(url, json={"archived": True}).raise_for_status()
+    assert client.get(chat + "/snapshot?documents=" + a).status_code == 422
+    assert client.get(path + "/snapshot").json()["document_count"] == 2
+    client.patch(url, json={"archived": False}).raise_for_status()
+    assert client.get(chat + "/snapshot?documents=" + a).json()["document_count"] == 1

@@ -11,8 +11,72 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+# A UUID preserves the legacy chat boundary. A tuple selects exact library documents.
+Scope = UUID | tuple[str, ...]
 
-class Catalog:
+
+def _scope(scope: Scope, alias: str, postgres: bool = False) -> tuple[str, Any]:
+    if isinstance(scope, UUID):
+        return (
+            (alias + ".session_id=%s", scope) if postgres else (alias + ".session_id=?", str(scope))
+        )
+    column = alias + (".id" if alias == "d" else ".document_id")
+    if postgres:
+        return column + " = ANY(%s::uuid[])", list(scope)
+    return column + " IN (SELECT value FROM json_each(?))", json.dumps(scope)
+
+
+class Library:
+    """Single-user document metadata. Original rows and uploads remain immutable."""
+
+    def connect(self) -> Any:
+        raise NotImplementedError
+
+    def library(self) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS library_metadata (
+                document_id TEXT PRIMARY KEY, display_name TEXT, archived INTEGER DEFAULT 0)""")
+            rows = db.execute("""SELECT d.id, d.session_id, d.filename AS original_name,
+                COALESCE(m.display_name, d.filename) AS filename, d.page_count, d.parser,
+                d.source_tier, d.created_at, COALESCE(m.archived,0) AS archived
+                FROM documents d LEFT JOIN library_metadata m ON CAST(d.id AS TEXT)=m.document_id
+                ORDER BY d.created_at DESC""").fetchall()
+        return [dict(row) for row in rows]
+
+    def edit_document(self, doc: UUID, name: str | None, archived: bool | None) -> None:
+        sql = """INSERT INTO library_metadata(document_id,display_name,archived)
+                 VALUES (?, ?, COALESCE(?,0)) ON CONFLICT(document_id) DO UPDATE SET
+                 display_name=COALESCE(excluded.display_name,library_metadata.display_name),
+                 archived=COALESCE(?, library_metadata.archived)"""
+        flag = int(archived) if archived is not None else None
+        with self.connect() as db:
+            if not isinstance(db, sqlite3.Connection):
+                sql = sql.replace("?", "%s")
+            db.execute(sql, (str(doc), name, flag, flag))
+
+    def conversations(self) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            rows = db.execute("""SELECT session_id,created_at,details FROM audit_log
+                WHERE event IN ('answer_drafted','answer_verified','answer_corrected')
+                ORDER BY created_at DESC""")
+            chats: dict[str, dict[str, Any]] = {}
+            for row in rows:
+                key = str(row["session_id"])
+                if key in chats:
+                    continue
+                data = row["details"]
+                if isinstance(data, str):
+                    data = json.loads(data)
+                chats[key] = {
+                    "id": key,
+                    "title": data.get("question", "Chat"),
+                    "created_at": row["created_at"],
+                    "document_ids": data.get("document_ids"),
+                }
+        return list(chats.values())
+
+
+class Catalog(Library):
     def __init__(self, database: Path):
         self.database = database
         self.database.parent.mkdir(parents=True, exist_ok=True)
@@ -160,31 +224,35 @@ class Catalog:
             for row in rows
         ]
 
-    def graph_chunks(self, session_id: UUID) -> list[dict[str, Any]]:
+    def graph_chunks(self, session_id: Scope) -> list[dict[str, Any]]:
+        predicate, binding = _scope(session_id, "c", False)
         with self.connect() as db:
             rows = db.execute(
-                """SELECT c.document_id, c.page, c.chunk_order, c.text,
+                f"""SELECT c.session_id AS owner_id, c.document_id, c.page, c.chunk_order, c.text,
                           d.filename, d.sha256, d.parser, d.source_tier
                    FROM chunks c JOIN documents d
                    ON c.document_id=d.id AND c.session_id=d.session_id
-                   WHERE c.session_id=? ORDER BY c.document_id, c.chunk_order""",
-                (str(session_id),),
+                   WHERE {predicate} ORDER BY c.document_id, c.chunk_order""",
+                (binding,),
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def session_snapshot(self, session_id: UUID) -> dict[str, Any]:
-        """Return session-scoped counts for the dashboard, never other sessions' data."""
+    def session_snapshot(self, session_id: Scope) -> dict[str, Any]:
+        """Count only documents and chunks in the requested scope."""
+        predicate, binding = _scope(session_id, "c", False)
+        docs_predicate, _ = _scope(session_id, "d", False)
         with self.connect() as db:
             documents = db.execute(
-                """SELECT d.id, d.filename, d.parser, d.page_count, d.source_tier, d.created_at,
+                f"""SELECT d.id, d.filename, d.parser, d.page_count, d.source_tier, d.created_at,
                           COUNT(c.id) AS chunk_count
                    FROM documents d LEFT JOIN chunks c ON c.document_id=d.id
-                   WHERE d.session_id=? GROUP BY d.id ORDER BY d.created_at DESC""",
-                (str(session_id),),
+                   WHERE {docs_predicate} GROUP BY d.id ORDER BY d.created_at DESC""",
+                (binding,),
             ).fetchall()
             chunks = db.execute(
-                "SELECT text, chunk_kind, embedding FROM chunks WHERE session_id=?",
-                (str(session_id),),
+                f"SELECT text, chunk_kind, embedding IS NOT NULL AS has_embedding "
+                f"FROM chunks c WHERE {predicate}",
+                (binding,),
             ).fetchall()
         kinds: dict[str, int] = {}
         words = 0
@@ -192,7 +260,7 @@ class Catalog:
         for chunk in chunks:
             kinds[chunk["chunk_kind"]] = kinds.get(chunk["chunk_kind"], 0) + 1
             words += len(re.findall(r"\b[\w'-]+\b", chunk["text"]))
-            embedded += chunk["embedding"] is not None
+            embedded += bool(chunk["has_embedding"])
         return {
             "document_count": len(documents),
             "page_count": sum(row["page_count"] for row in documents),
@@ -254,7 +322,7 @@ class Catalog:
 
     def search(
         self,
-        session_id: UUID,
+        session_id: Scope,
         query: str,
         limit: int,
         query_embedding: list[float] | None = None,
@@ -265,29 +333,30 @@ class Catalog:
         if not terms and query_embedding is None:
             return []
         match = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
+        predicate, binding = _scope(session_id, "c", False)
         with self.connect() as db:
             lexical_rows = (
                 db.execute(
-                    """SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
+                    f"""SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
                           d.source_tier, c.page, c.chunk_order, c.text,
                           c.start_offset, c.end_offset, c.chunk_kind, bm25(chunk_search) AS score
                    FROM chunk_search JOIN chunks c ON c.id = chunk_search.rowid
                    JOIN documents d ON d.id = c.document_id
-                   WHERE chunk_search MATCH ? AND c.session_id = ?
+                   WHERE chunk_search MATCH ? AND {predicate}
                    ORDER BY score LIMIT ?""",
-                    (match, str(session_id), max(limit * 10, 50)),
+                    (match, binding, max(limit * 10, 50)),
                 ).fetchall()
                 if terms
                 else []
             )
             semantic_rows = (
                 db.execute(
-                    """SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
+                    f"""SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
                           d.source_tier, c.page, c.chunk_order, c.text,
                           c.start_offset, c.end_offset, c.chunk_kind, c.embedding
                    FROM chunks c JOIN documents d ON d.id = c.document_id
-                   WHERE c.session_id = ? AND c.embedding IS NOT NULL""",
-                    (str(session_id),),
+                   WHERE {predicate} AND c.embedding IS NOT NULL""",
+                    (binding,),
                 ).fetchall()
                 if query_embedding is not None
                 else []
@@ -336,7 +405,7 @@ class Catalog:
         return scored[:limit]
 
 
-class PostgresCatalog:
+class PostgresCatalog(Library):
     """Postgres/pgvector implementation of the same catalog interface."""
 
     def __init__(self, database_url: str):
@@ -492,32 +561,35 @@ class PostgresCatalog:
             for row in rows
         ]
 
-    def graph_chunks(self, session_id: UUID) -> list[dict[str, Any]]:
+    def graph_chunks(self, session_id: Scope) -> list[dict[str, Any]]:
+        predicate, binding = _scope(session_id, "c", True)
         with self.connect() as db:
             rows = db.execute(
-                """SELECT c.document_id, c.page, c.chunk_order, c.text,
+                f"""SELECT c.session_id AS owner_id, c.document_id, c.page, c.chunk_order, c.text,
                           d.filename, d.sha256, d.parser, d.source_tier
                    FROM chunks c JOIN documents d
                    ON c.document_id=d.id AND c.session_id=d.session_id
-                   WHERE c.session_id=%s ORDER BY c.document_id, c.chunk_order""",
-                (session_id,),
+                   WHERE {predicate} ORDER BY c.document_id, c.chunk_order""",
+                (binding,),
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def session_snapshot(self, session_id: UUID) -> dict[str, Any]:
-        """Return session-scoped counts for the dashboard, never other sessions' data."""
+    def session_snapshot(self, session_id: Scope) -> dict[str, Any]:
+        """Count only documents and chunks in the requested scope."""
+        predicate, binding = _scope(session_id, "c", True)
+        docs_predicate, _ = _scope(session_id, "d", True)
         with self.connect() as db:
             documents = db.execute(
-                """SELECT d.id, d.filename, d.parser, d.page_count, d.source_tier, d.created_at,
+                f"""SELECT d.id, d.filename, d.parser, d.page_count, d.source_tier, d.created_at,
                           COUNT(c.id) AS chunk_count
                    FROM documents d LEFT JOIN chunks c ON c.document_id=d.id
-                   WHERE d.session_id=%s GROUP BY d.id ORDER BY d.created_at DESC""",
-                (session_id,),
+                   WHERE {docs_predicate} GROUP BY d.id ORDER BY d.created_at DESC""",
+                (binding,),
             ).fetchall()
             chunks = db.execute(
                 "SELECT text, chunk_kind, embedding IS NOT NULL AS has_embedding "
-                "FROM chunks WHERE session_id=%s",
-                (session_id,),
+                f"FROM chunks c WHERE {predicate}",
+                (binding,),
             ).fetchall()
         kinds: dict[str, int] = {}
         words = 0
@@ -581,7 +653,7 @@ class PostgresCatalog:
 
     def search(
         self,
-        session_id: UUID,
+        session_id: Scope,
         query: str,
         limit: int,
         query_embedding: list[float] | None = None,
@@ -589,30 +661,31 @@ class PostgresCatalog:
     ) -> list[dict[str, Any]]:
         lexical: list[dict[str, Any]] = []
         semantic: list[dict[str, Any]] = []
+        predicate, binding = _scope(session_id, "c", True)
         with self.connect() as db:
             if re.search(r"[\w]+", query):
                 rows = db.execute(
-                    """SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
+                    f"""SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
                               d.source_tier, c.page, c.chunk_order, c.text,
                               c.start_offset, c.end_offset, c.chunk_kind
                        FROM chunks c JOIN documents d ON d.id = c.document_id
-                       WHERE c.session_id = %s AND c.search_vector @@ plainto_tsquery('english', %s)
+                       WHERE {predicate} AND c.search_vector @@ plainto_tsquery('english', %s)
                        ORDER BY ts_rank_cd(c.search_vector, plainto_tsquery('english', %s)) DESC
                        LIMIT %s""",
-                    (session_id, query, query, max(limit * 10, 50)),
+                    (binding, query, query, max(limit * 10, 50)),
                 ).fetchall()
                 lexical = [dict(row) for row in rows]
             if query_embedding is not None:
                 vector_text = f"[{','.join(map(str, query_embedding))}]"
                 rows = db.execute(
-                    """SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
+                    f"""SELECT c.id, c.document_id, d.filename, d.sha256, d.storage_key, d.parser,
                               d.source_tier, c.page, c.chunk_order, c.text,
                               c.start_offset, c.end_offset, c.chunk_kind
                        FROM chunks c JOIN documents d ON d.id = c.document_id
-                       WHERE c.session_id = %s AND c.embedding IS NOT NULL
+                       WHERE {predicate} AND c.embedding IS NOT NULL
                        ORDER BY c.embedding <=> %s::vector
                        LIMIT %s""",
-                    (session_id, vector_text, max(limit * 10, 50)),
+                    (binding, vector_text, max(limit * 10, 50)),
                 ).fetchall()
                 semantic = [dict(row) for row in rows]
         return _merge_ranked(lexical, semantic, limit, semantic_weight)

@@ -10,7 +10,7 @@ Invoke-StackAction {
 
     foreach ($role in $hostsToManage.Keys) {
         if (Get-StackProcess $role) { continue }
-        $port = if ($role -eq 'api') { 8000 } else { 9101 }
+        $port = if ($role -eq 'api') { 8000 } else { 19101 }
         $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
         if ($network.GetActiveTcpListeners().Port -contains $port) {
             throw "Port $port is already in use. Check the existing $role process."

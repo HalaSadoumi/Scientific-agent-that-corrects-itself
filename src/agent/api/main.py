@@ -62,6 +62,8 @@ from agent.retrieval.graph import (
     GraphServiceError,
     graph_enabled,
     index_evidence_batch,
+    local_search,
+    local_snapshot,
 )
 from agent.retrieval.graph import (
     search as graph_search,
@@ -72,7 +74,7 @@ from agent.retrieval.graph import (
 from agent.retrieval.planning import plan_queries, rerank
 from agent.retrieval.routing import QRouter, Route
 from agent.retrieval.scholar import ScholarServiceError, search_arxiv
-from agent.storage.catalog import Catalog, PostgresCatalog, get_catalog
+from agent.storage.catalog import Catalog, PostgresCatalog, Scope, get_catalog
 from agent.storage.objects import ObjectStore
 
 app = FastAPI(title="Scientific Verification Agent", version="0.1.0")
@@ -189,6 +191,7 @@ class ScholarlySearchResponse(BaseModel):
 
 
 class AnswerRequest(BaseModel):
+    document_ids: list[UUID] | None = None
     question: str = Field(min_length=1, max_length=2_000)
     include_scholarly: bool = False
     # Extra trust tiers to search besides the session's documents (T0):
@@ -232,8 +235,13 @@ def _add_external(
         if problem not in warnings:
             warnings.append(problem)
     for item in items:
+        # Different queries can select different excerpts from the same URL.
+        key = item["id"]
+        if key in sources and sources[key].get("text") != item["text"]:
+            digest = hashlib.sha256(item["text"].encode()).hexdigest()[:16]
+            key = f"{key}:{digest}"
         sources.setdefault(
-            item["id"],
+            key,
             {
                 key: item[key]
                 for key in ("title", "url", "text", "source", "source_tier", "updated", "excerpt")
@@ -243,7 +251,7 @@ def _add_external(
         metrics.EXTERNAL_EVIDENCE.labels(item["source_tier"]).inc()
         title = item.get("title") or ""
         evidence.append(
-            {"id": item["id"], "tier": item["source_tier"], "text": f"{title}\n{item['text']}"}
+            {"id": key, "tier": item["source_tier"], "text": f"{title}\n{item['text']}"}
         )
 
 
@@ -272,27 +280,103 @@ def _router() -> QRouter:
     return QRouter(Path(get_settings().data_dir) / "routing_q.sqlite3")
 
 
-def _retrieve(session_id: UUID, query: str, limit: int) -> tuple[list[dict[str, Any]], Route]:
+class LibraryEdit(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+    archived: bool | None = None
+
+
+@app.get("/library")
+def library() -> dict[str, Any]:
+    catalog = _catalog()
+    return {"documents": catalog.library(), "chats": catalog.conversations()}
+
+
+@app.patch("/library/{doc}")
+def edit_document(doc: UUID, edit: LibraryEdit) -> dict[str, bool]:
+    catalog = _catalog()
+    if not any(str(d["id"]) == str(doc) for d in catalog.library()):
+        raise HTTPException(404, "Unknown document")
+    name = edit.name.strip() if edit.name is not None else None
+    if name == "" or (name is None and edit.archived is None):
+        raise HTTPException(422, "Enter a document name")
+    catalog.edit_document(doc, name, edit.archived)
+    return {"ok": True}
+
+
+@app.get("/library/{doc}/preview")
+def preview_document(doc: UUID) -> dict[str, Any]:
+    rows = _catalog().graph_chunks((str(doc),))
+    if not rows:
+        raise HTTPException(404, "No indexed text available")
+    return {"passages": [{"page": r["page"], "text": r["text"]} for r in rows]}
+
+
+def _selection(session: UUID, ids: list[UUID] | None) -> Scope:
+    if ids is None:
+        return session
+    selected = tuple(sorted({str(doc) for doc in ids}))
+    if selected:
+        active = {str(d["id"]) for d in _catalog().library() if not d["archived"]}
+        if not active.issuperset(selected):
+            raise HTTPException(
+                422, "A selected document is missing or removed. Refresh the library."
+            )
+    return selected
+
+
+def _scope_query(session: UUID, documents: str | None) -> Scope:
+    if documents is None:
+        return session
+    try:
+        return _selection(session, [UUID(i) for i in documents.split(",")] if documents else [])
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid document selection") from exc
+
+
+def _graph_scope(scope: Scope) -> str | tuple[str, ...]:
+    return str(scope) if isinstance(scope, UUID) else scope
+
+
+def _cache_id(scope: Scope) -> UUID:
+    return scope if isinstance(scope, UUID) else uuid5(UUID(int=0), ",".join(scope))
+
+
+def _names(scope: Scope) -> dict[str, str]:
+    if isinstance(scope, UUID) or not scope:
+        return {}
+    return {str(d["id"]): d["filename"] for d in _catalog().library() if str(d["id"]) in scope}
+
+
+def _label_hits(rows: list[dict[str, Any]], names: dict[str, str]) -> None:
+    for hit in rows:
+        if str(hit["document_id"]) in names:
+            hit["filename"] = names[str(hit["document_id"])]
+
+
+def _retrieve(session_id: Scope, query: str, limit: int) -> tuple[list[dict[str, Any]], Route]:
     settings = get_settings()
     embeddings = selected_backend(settings) != "none"
     route = _router().choose(query, embeddings=embeddings, graph=graph_enabled(settings))
-    cached = get_cached(session_id, query, limit, route.method)
+    if session_id == ():
+        return [], route
+    cache_id = _cache_id(session_id)
+    cached = get_cached(cache_id, query, limit, route.method)
     metrics.RETRIEVAL_CACHE.labels("hit" if cached is not None else "miss").inc()
     if cached is not None:
         return cached, route
     with metrics.timed(metrics.RETRIEVAL_LATENCY, method=route.method):
         ranked = _retrieve_uncached(session_id, query, limit, route)
-    cache_result(session_id, query, limit, ranked, route.method)
+    cache_result(cache_id, query, limit, ranked, route.method)
     return ranked, route
 
 
 def _retrieve_uncached(
-    session_id: UUID, query: str, limit: int, route: Route
+    session_id: Scope, query: str, limit: int, route: Route
 ) -> list[dict[str, Any]]:
     settings = get_settings()
     if route.method == "graph_only":
         try:
-            graph_only_hits = graph_search(settings, str(session_id), query, limit)
+            graph_only_hits = graph_search(settings, _graph_scope(session_id), query, limit)
             if graph_only_hits:
                 return graph_only_hits
             # No graph entities matched (or the documents were never graph-indexed):
@@ -321,7 +405,7 @@ def _retrieve_uncached(
     ranked = rerank(query, list(candidates.values()), limit)
     if route.method in {"graph_hybrid", "graph_only"}:
         try:
-            graph_hits = graph_search(settings, str(session_id), query, max(limit * 3, 10))
+            graph_hits = graph_search(settings, _graph_scope(session_id), query, max(limit * 3, 10))
         except GraphServiceError:
             logger.warning("Graph search unavailable; using passage retrieval", exc_info=True)
             return ranked
@@ -396,7 +480,7 @@ def routing_policy() -> dict[str, Any]:
             {
                 "method": "graph_only",
                 "when": "The learned policy selects graph retrieval and Neo4j is configured.",
-                "action": "Search session-scoped graph relationships and entity evidence.",
+                "action": "Search document-scoped graph relationships and entity evidence.",
             },
             {
                 "method": "graph_hybrid",
@@ -411,7 +495,7 @@ def routing_policy() -> dict[str, Any]:
             {
                 "method": "sqlite_fts5_bm25",
                 "when": "The learned policy selects passage retrieval without embeddings.",
-                "action": "Use session-scoped full-text keyword search.",
+                "action": "Use document-scoped full-text keyword search.",
             },
         ],
         "learning": (
@@ -423,33 +507,42 @@ def routing_policy() -> dict[str, Any]:
 
 
 @app.get("/sessions/{session_id}/snapshot")
-def session_snapshot(session_id: UUID) -> dict[str, Any]:
+def session_snapshot(session_id: UUID, documents: str | None = None) -> dict[str, Any]:
     """Session-scoped corpus metrics for the dashboard."""
-    return _catalog().session_snapshot(session_id)
+    scope = _scope_query(session_id, documents)
+    result = _catalog().session_snapshot(scope)
+    names = _names(scope)
+    for doc in result["documents"]:
+        doc["filename"] = names.get(str(doc["id"]), doc["filename"])
+    return result
 
 
 @app.get("/sessions/{session_id}/graph")
-def session_graph(session_id: UUID) -> dict[str, Any]:
-    """Return a session-only Neo4j visualization snapshot, or an explicit disabled state."""
+def session_graph(session_id: UUID, documents: str | None = None) -> dict[str, Any]:
+    """Show the selected graph, with local links if the configured server fails."""
+    scope = _scope_query(session_id, documents)
     try:
-        return graph_snapshot(get_settings(), str(session_id))
+        return graph_snapshot(get_settings(), _graph_scope(scope))
     except GraphServiceError as exc:
+        if isinstance(scope, tuple):
+            return local_snapshot(_catalog().graph_chunks(scope))
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/sessions/{session_id}/graph/rebuild")
-def rebuild_graph(session_id: UUID) -> dict[str, Any]:
+def rebuild_graph(session_id: UUID, documents: str | None = None) -> dict[str, Any]:
     """Refresh derived graph links from the current session's saved chunks."""
     settings = get_settings()
     if not graph_enabled(settings):
         raise HTTPException(503, "Neo4j is not configured")
-    rows = _catalog().graph_chunks(session_id)
+    scope = _scope_query(session_id, documents)
+    rows = _catalog().graph_chunks(scope)
     if not rows:
-        raise HTTPException(404, "This session has no indexed passages")
+        raise HTTPException(404, "Select documents with indexed passages")
     evidence = [
         {
             **row,
-            "session_id": str(session_id),
+            "session_id": str(row.get("owner_id", session_id)),
             "document_id": str(row["document_id"]),
             "id": f"{row['document_id']}:{row['page']}:{row['chunk_order']}",
         }
@@ -457,8 +550,8 @@ def rebuild_graph(session_id: UUID) -> dict[str, Any]:
     ]
     try:
         index_evidence_batch(settings, evidence)
-        invalidate_cache(session_id)
-        return graph_snapshot(settings, str(session_id))
+        invalidate_cache(_cache_id(scope))
+        return graph_snapshot(settings, _graph_scope(scope))
     except GraphServiceError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -466,15 +559,22 @@ def rebuild_graph(session_id: UUID) -> dict[str, Any]:
 @app.get("/sessions/{session_id}/graph/search")
 def session_graph_search(
     session_id: UUID,
+    documents: str | None = None,
     q: str = Query(min_length=1, max_length=2_000),
     limit: int = Query(default=5, ge=1, le=20),
 ) -> dict[str, Any]:
     """Return graph-only evidence to let the Evidence view compare both channels."""
     try:
-        hits = graph_search(get_settings(), str(session_id), q, limit)
+        scope = _scope_query(session_id, documents)
+        hits = graph_search(get_settings(), _graph_scope(scope), q, limit)
+        local = False
     except GraphServiceError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"session_id": session_id, "query": q, "hits": hits}
+        if isinstance(scope, UUID):
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        local = True
+        hits = local_search(_catalog().graph_chunks(scope), q, limit)
+    _label_hits(hits, _names(scope))
+    return {"session_id": session_id, "query": q, "hits": hits, "local": local}
 
 
 @app.post("/sessions/{session_id}/input-jobs", response_model=InputJobsResponse, status_code=202)
@@ -787,10 +887,13 @@ def get_evidence_chunk(session_id: UUID, document_id: UUID, chunk_order: int) ->
 @app.get("/sessions/{session_id}/retrieve", response_model=RetrievalResponse)
 def retrieve(
     session_id: UUID,
+    documents: str | None = None,
     q: str = Query(min_length=1, max_length=2_000),
     limit: int = Query(default=5, ge=1, le=20),
 ) -> RetrievalResponse:
-    hits, route = _retrieve(session_id, q, limit)
+    scope = _scope_query(session_id, documents)
+    hits, route = _retrieve(scope, q, limit)
+    _label_hits(hits, _names(scope))
     return RetrievalResponse(
         session_id=session_id,
         query=q,
@@ -986,16 +1089,24 @@ def _save_version(session_id: UUID, content: AnswerContent) -> AnswerResponse:
     # Each version has exactly one successor. Retrying a request is safe even from two tabs.
     parent = content.versions[-1].audit_log_id if content.versions else None
     audit_id = uuid5(session_id, str(parent)) if parent else uuid4()
-    cited = {
+    retained = {
         key
         for s in content.segments
-        for key in s.citations + s.verification_citations + s.original_citations
+        for key in s.citations
+        + s.verification_citations
+        + s.original_citations
+        + s.evidence_considered
     }
     for change in content.changes:
         recheck = change.get("recheck", {})
-        for field in ("citations", "verification_citations", "original_citations"):
-            cited.update(recheck.get(field, []))
-    content.sources = {k: v for k, v in content.sources.items() if k in cited}
+        for field in (
+            "citations",
+            "verification_citations",
+            "original_citations",
+            "evidence_considered",
+        ):
+            retained.update(recheck.get(field, []))
+    content.sources = {k: v for k, v in content.sources.items() if k in retained}
     event = {
         "draft": "answer_drafted",
         "verified": "answer_verified",
@@ -1050,7 +1161,10 @@ def draft_answer(session_id: UUID, request: AnswerRequest) -> AnswerResponse:
                 else "Configure LLM_API_BASE, LLM_API_KEY, and LLM_MODEL to generate answers"
             ),
         )
-    hits, answer_route = _retrieve(session_id, request.question, 10)
+    scope = _selection(session_id, request.document_ids)
+    names = _names(scope)
+    hits, answer_route = _retrieve(scope, request.question, 10)
+    _label_hits(hits, names)
     sources: dict[str, dict[str, Any]] = {}
     evidence: list[dict[str, str]] = []
     for hit in hits:
@@ -1147,6 +1261,8 @@ def draft_answer(session_id: UUID, request: AnswerRequest) -> AnswerResponse:
         AnswerContent(
             stage="draft",
             question=request.question,
+            document_ids=None if isinstance(scope, UUID) else list(scope),
+            document_names=names,
             include_scholarly=request.include_scholarly,
             external_sources=tiers,
             evidence_warnings=evidence_warnings,
@@ -1173,7 +1289,9 @@ def _evidence_for(session_id: UUID, content: AnswerContent, text: str) -> list[d
     sources = content.sources
     claim_hits: list[dict[str, Any]] = []
     if content.verification_documents:
-        ranked, _ = _retrieve(session_id, text, 16)
+        scope: Scope = session_id if content.document_ids is None else tuple(content.document_ids)
+        ranked, _ = _retrieve(scope, text, 16)
+        _label_hits(ranked, content.document_names)
         claim_hits = verification_hits(text, ranked)
     verification_evidence: list[dict[str, str]] = []
     for hit in claim_hits:
@@ -1277,12 +1395,22 @@ def _check_segments(
         }
         for segment in segments
     ]
+    # Even the citation-review part of the prompt must respect the selected scope.
+    allowed_tiers = {
+        {"web": "t3_web", "reference": "t2_reference", "scholarly": "t1_scholarly"}[tier]
+        for tier in _verification_tiers(content)
+    }
     for claim in claims:
         retrieved = {e["id"] for e in claim["evidence"]}
         claim["citation_only"] = [
-            {"id": key, "text": content.sources[key]["text"]}
+            {"id": key, "text": source["text"]}
             for key in claim["citations"]
-            if key not in retrieved and content.sources.get(key, {}).get("text")
+            if key not in retrieved and (source := content.sources.get(key, {})).get("text")
+            if (
+                content.verification_documents
+                if source.get("document_id")
+                else source.get("source_tier") in allowed_tiers
+            )
         ]
     checked: list[AnswerSegment] = []
     size = max(1, int(getattr(settings, "verify_batch_size", 4)))
@@ -1322,14 +1450,18 @@ def verify_answer(
     if choice.mode == "custom" and not content.verification_sources:
         content.verification_mode = "classic"
         content.verification_documents = True
-    has_documents = _catalog().session_snapshot(session_id).get("document_count")
+    has_documents = (
+        bool(content.document_ids)
+        if content.document_ids is not None
+        else bool(_catalog().session_snapshot(session_id).get("document_count"))
+    )
     if not content.verification_documents and not _verification_tiers(content):
         raise HTTPException(422, "Choose at least one source for verification.")
     if not _verification_tiers(content) and not has_documents:
         raise HTTPException(
             422,
             "Classic verification checks claims against uploaded documents only, and this "
-            "session has none. Upload a document or tick Scholarly, Reference or Web.",
+            "answer has none. Select a document or tick Scholarly, Reference or Web.",
         )
     try:
         content.segments = _atomic_claims(content)
