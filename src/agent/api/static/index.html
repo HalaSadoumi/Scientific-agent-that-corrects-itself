@@ -89,6 +89,18 @@
     .attach,.check-inline { gap:7px; cursor:pointer; color:var(--body); font-size:13px; min-height:32px; }
     .attach:hover,.check-inline:hover { color:var(--ink); }
     .tier-picks { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
+    .article-panel { border-top:1px solid #ece7f3; margin-top:16px; padding-top:16px; }
+    .article-view h3 { margin:0 0 8px; font-size:20px; }
+    .article-view h4 { margin:16px 0 6px; font-size:15px; }
+    .article-view p { line-height:1.7; }
+    .article-view sup { color:#5b4b8a; font-size:11px; }
+    .article-view ol { padding-left:20px; line-height:1.6; }
+    .article-form { display:grid; gap:10px; }
+    .article-form small { color:#746981; }
+    .article-instructions { font:inherit; font-size:14px; padding:8px 10px; border:1px solid #d9d2e6; border-radius:8px; }
+    a.btn { text-decoration:none; }
+    .considered > summary { cursor:pointer; margin-top:8px; }
+    .considered > summary strong { display:inline; }
     .verify-mode { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; width:100%; font-size:13px; color:var(--body); }
     .check-inline input { margin:0; cursor:pointer; }
     #send-question { margin-left:auto; width:32px; height:32px; border-radius:4px; background:var(--ink); color:var(--paper); }
@@ -803,7 +815,9 @@
       if (!ids.length) return "";
       const groups = {};
       for (const id of ids) {
-        const tier = (sources[id] || {}).source_tier || "t0_user";
+        const prefix = id.split(":")[0];
+        const guessed = {web:"t3_web", wiki:"t2_reference", arxiv:"t1_scholarly", openalex:"t1_scholarly"}[prefix];
+        const tier = (sources[id] || {}).source_tier || guessed || "t0_user";
         (groups[tier] = groups[tier] || []).push(id);
       }
       const names = {t0_user:"documents", t1_scholarly:"scholarly", t2_reference:"reference", t3_web:"web"};
@@ -811,6 +825,81 @@
       return `<details class="considered"><summary><strong>Evidence the checker read</strong> · ${escapeHtml(counts)}</summary>
         ${Object.entries(groups).map(([tier, list]) => `<p class="answer-meta">${escapeHtml(names[tier] || tier)}</p>${renderEvidence(list, sources)}`).join("")}
       </details>`;
+    }
+    function articleHtml(article, jobId) {
+      // Render the article from structured data (never from raw Markdown HTML).
+      const sections = [];
+      for (const s of article.sentences) {
+        if (!sections.length || sections[sections.length-1].heading !== s.heading) sections.push({heading:s.heading, items:[]});
+        sections[sections.length-1].items.push(s);
+      }
+      const body = sections.map(sec => `${sec.heading ? `<h4>${escapeHtml(sec.heading)}</h4>` : ""}<p>${sec.items.map(s =>
+        `${escapeHtml(s.text)}${s.references.map(n=>`<sup>[${n}]</sup>`).join("")}`).join(" ")}</p>`).join("");
+      const refs = article.references.map(r => `<li>${escapeHtml(r.label)}${/^https?:\/\//.test(r.url||"") ? ` <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">↗</a>` : ""}</li>`).join("");
+      const st = article.stats;
+      const removed = article.removed_sentences.length ? `<details><summary>${article.removed_sentences.length} sentence(s) removed by the faithfulness check</summary>${article.removed_sentences.map(r=>`<p class="answer-meta"><del>${escapeHtml(r.text)}</del> — ${escapeHtml(r.reason)}</p>`).join("")}</details>` : "";
+      return `<div class="article-view">
+        <p class="answer-meta">${escapeHtml(article.length_label || "Article")}</p>
+        <h3>${escapeHtml(article.title)}</h3>
+        ${article.summary ? `<p><em>${escapeHtml(article.summary)}</em></p>` : ""}
+        ${body}
+        <h4>References</h4><ol>${refs}</ol>
+        <p class="answer-meta">Built from ${st.claims_supported} of ${st.claims_checked} checked claims (supported only) · ${st.sentences_kept} sentences kept, ${st.sentences_removed} removed · writer ${escapeHtml(article.models.writer)}, checker ${escapeHtml(article.models.checker)}</p>
+        ${removed}
+        <div class="answer-actions">
+          ${[["pdf","PDF"],["docx","Word"],["md","Markdown"],["html","HTML"]].map(([fmt,label]) =>
+            `<a class="btn" href="${escapeHtml(sessionUrl(`/articles/${jobId}/download?format=${fmt}`))}" download>Download ${label}</a>`).join("")}
+          <button class="btn" data-article-copy>Copy Markdown</button>
+        </div>
+      </div>`;
+    }
+    async function writeArticle(card, id, button) {
+      let panel = card.querySelector(".article-panel");
+      if (!panel) {
+        panel = document.createElement("section");
+        panel.className = "article-panel";
+        card.append(panel);
+      }
+      const form = `<div class="article-form">
+        <strong>Write an article from verified claims</strong>
+        <div class="verify-mode" role="radiogroup" aria-label="Article length">
+          <label class="check-inline"><input type="radio" name="len-${id}" value="short"> Short <small>(this answer only · ~2 requests)</small></label>
+          <label class="check-inline"><input type="radio" name="len-${id}" value="standard" checked> Standard <small>(researches 2 more questions · ~10 requests)</small></label>
+          <label class="check-inline"><input type="radio" name="len-${id}" value="report"> Detailed report <small>(researches 5 more questions · ~25 requests, several minutes)</small></label>
+        </div>
+        <input class="article-instructions" maxlength="500" placeholder="Optional style: audience, tone (e.g. for high-school students, formal). Never adds facts.">
+        <div class="answer-actions"><button class="btn primary" data-article-start>Create article</button><button class="btn" data-article-cancel>Cancel</button></div>
+      </div>`;
+      panel.innerHTML = form;
+      panel.scrollIntoView({block:"nearest"});
+      panel.querySelector("[data-article-cancel]").onclick = () => panel.remove();
+      panel.querySelector("[data-article-start]").onclick = async () => {
+        const length = panel.querySelector(`input[name="len-${id}"]:checked`).value;
+        const instructions = panel.querySelector(".article-instructions").value.trim() || null;
+        button.disabled = true;
+        panel.innerHTML = '<p class="status" role="status">Starting…</p>';
+        try {
+          let job = await api(sessionUrl("/articles"), {method:"POST", headers:{"Content-Type":"application/json"},
+            body: JSON.stringify({answer_id:id, length, instructions})});
+          const statusUrl = sessionUrl(`/articles/${job.job_id}`);
+          while (!["completed","failed"].includes(job.status)) {
+            panel.innerHTML = `<p class="status" role="status">${escapeHtml(job.step || "Working")}…</p>`;
+            await new Promise(resolve => setTimeout(resolve, 3000));
+            job = await api(statusUrl);
+          }
+          if (job.status === "failed") throw new Error(job.error || "The article could not be written.");
+          panel.innerHTML = articleHtml(job.result, job.job_id);
+          panel.querySelector("[data-article-copy]").onclick = async () => {
+            try { await navigator.clipboard.writeText(job.result.markdown); showToast("Article Markdown copied."); }
+            catch { showToast("Clipboard unavailable."); }
+          };
+          panel.scrollIntoView({block:"start"});
+        } catch (error) {
+          panel.innerHTML = `<p class="status error">${escapeHtml(error.message)}</p>`;
+        } finally {
+          button.disabled = false;
+        }
+      };
     }
     const busyAnswers = new Set();
     const stageNames = {draft:"Draft", verified:"Checked answer", corrected:"Corrected answer"};
@@ -878,6 +967,7 @@
         })() : ""}
         ${draft ? `<button class="btn primary" data-action="verify">${error ? "Retry verification" : "Verify claims"}</button>` : ""}
         ${canCorrect ? '<button class="btn primary" data-action="correct">Correct unsupported claims</button>' : ""}
+        ${!draft && item.segments.some(s=>s.verdict==="supported") ? '<button class="btn" data-action="article" title="Write a referenced article from this answer\'s supported claims only">Write article</button>' : ""}
         ${item.segments.length ? '<button class="btn" data-action="copy">Copy</button>' : ""}
         <button class="btn" data-action="regenerate">Regenerate</button>
       </div><p role="status" class="status action-status${error ? " error" : ""}">${error ? escapeHtml(error) : ""}</p>` : "";
@@ -924,7 +1014,7 @@
     document.addEventListener("click",async event=>{
       const button = event.target.closest("button,[data-claim]");
       const card = button?.closest(".answer-widget");
-      if (!card) return;
+      if (!card || button.closest(".article-panel")) return;  // article buttons use onclick
       const view = button.closest(".version-content");
       if (button.hasAttribute("data-source")) {
         const refs = view.querySelector(".references");
@@ -944,6 +1034,7 @@
       const id = card.dataset.answer;
       const item = savedAnswers.find(s=>s.audit_log_id===id);
       const action = button.dataset.action;
+      if (action === "article") { await writeArticle(card, id, button); return; }
       if (button.dataset.version) {
         const target = card.querySelector(".previous-version");
         if (target.dataset.id === button.dataset.version && !target.hidden) {

@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     web_fetch_pages: int = Field(default=3, ge=0, le=8)
     external_cache_seconds: int = Field(default=3600, ge=0)
 
+    # Automation (n8n): when set, /articles endpoints require this in X-API-Key.
+    automation_api_key: str | None = None
+
     llm_api_base: str | None = None
     llm_api_key: str | None = Field(default=None, repr=False)
     groq_api_key: str | None = Field(default=None, repr=False)

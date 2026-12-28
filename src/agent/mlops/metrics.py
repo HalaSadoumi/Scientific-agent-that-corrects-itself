@@ -47,6 +47,12 @@ RETRIEVAL_LATENCY = Histogram(
 EXTERNAL_EVIDENCE = Counter(
     "agent_external_evidence_total", "External evidence items used, by trust tier", ["tier"]
 )
+ARTICLES = Counter("agent_articles_total", "Article jobs by outcome", ["outcome"])
+ARTICLE_SENTENCES = Counter(
+    "agent_article_sentences_total",
+    "Article sentences kept or removed by the faithfulness check",
+    ["outcome"],
+)
 RETRIEVAL_CACHE = Counter("agent_retrieval_cache_total", "Retrieval cache lookups", ["result"])
 
 LLM_LATENCY = Histogram(

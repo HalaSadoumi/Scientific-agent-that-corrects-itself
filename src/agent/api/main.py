@@ -986,14 +986,13 @@ def _save_version(session_id: UUID, content: AnswerContent) -> AnswerResponse:
     # Each version has exactly one successor. Retrying a request is safe even from two tabs.
     parent = content.versions[-1].audit_log_id if content.versions else None
     audit_id = uuid5(session_id, str(parent)) if parent else uuid4()
-    cited = {
-        key
-        for s in content.segments
-        for key in s.citations + s.verification_citations + s.original_citations
-    }
+    # Keep every passage the checker read, not only cited ones, so "Evidence the checker
+    # read" can show its text and tier (web passages were dropped before).
+    fields = ("citations", "verification_citations", "original_citations", "evidence_considered")
+    cited = {key for s in content.segments for field in fields for key in getattr(s, field)}
     for change in content.changes:
         recheck = change.get("recheck", {})
-        for field in ("citations", "verification_citations", "original_citations"):
+        for field in fields:
             cited.update(recheck.get(field, []))
     content.sources = {k: v for k, v in content.sources.items() if k in cited}
     event = {
@@ -1541,3 +1540,9 @@ def get_audit_entry(session_id: UUID, audit_id: UUID) -> AuditResponse:
         details=entry["details"],
         created_at=created_at.isoformat() if isinstance(created_at, datetime) else created_at,
     )
+
+
+# Automated article generation (n8n). Imported last: it uses the helpers above.
+from agent.api.articles import router as articles_router  # noqa: E402
+
+app.include_router(articles_router)

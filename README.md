@@ -115,6 +115,29 @@ Each question can draw on the session's documents (T0) plus any of three externa
 
 When verifying, pick one of three methods next to Verify claims: **Classic (documents)** (uploaded documents only), **Web only** (a fresh web search per claim, documents ignored) or **Documents + Web** (the checker receives both for every claim and cites the most direct passage from each relevant tier). Each claim's details list all the evidence the checker read, grouped by tier, and a claim for which the web returned nothing is reported on the answer (API: `include_documents: false` for web only). API: `POST /answers/{id}/verify` with `{"mode": "same"}` (the answer's tiers, re-searched per claim), `{"mode": "classic"}` (uploaded documents only, as before external tiers existed) or `{"mode": "custom", "external_sources": ["web"]}` (documents plus any tiers, even ones the draft did not use). Corrections and their re-checks keep that choice. Both the drafting and the checking step search the chosen tiers independently, and every evidence item carries its tier so the models prefer higher-trust sources when they conflict. A failing source is reported on the answer card instead of failing the answer. Web page fetches refuse private, loopback and link-local addresses, and fetched text is treated as untrusted data. Questions sent to external tiers leave this computer (arXiv, OpenAlex, Wikipedia, and the search engines SearXNG queries).
 
+## Verified articles (n8n automation)
+
+`POST /articles` turns a topic into an article built only from independently verified claims, with numbered references. It runs as a background job: each question is drafted, verified (`verification`: `classic`, `external` or `both`), flagged claims are corrected, and only claims the checker marked **supported** reach the writer. Every article sentence must name the claims it restates, the verification model then checks each sentence against those claims, and any sentence that adds, changes or strengthens information is removed and listed in `removed_sentences`. References are numbered by first use from the evidence behind each claim (document and page, paper, Wikipedia or web page with its link).
+
+This guarantees traceability (sentence → verified claim → cited source), not absolute truth: a source can still be wrong.
+
+```json
+POST /articles   (header X-API-Key: <AUTOMATION_API_KEY>)
+{"topic": "Luminous blue variable stars",
+ "questions": ["What are LBVs?", "Why do LBVs lose so much mass?"],
+ "external_sources": ["scholarly", "reference", "web"],
+ "verification": "both", "correct_flagged": true,
+ "session_id": null, "callback_url": null}
+```
+
+`length` sets how much is researched, because an article can only be as long as its verified claims: `short` (the topic or one answer), `standard` (3 planned sub-questions, ~10 requests) or `report` (6 sub-questions with introduction and conclusion, ~25 requests and several minutes on the free tier). Without `questions`, the writer model plans the sub-questions from the topic. `instructions` sets tone and audience only.
+
+Download a finished article with `GET /articles/{job_id}/download?format=pdf` (or `docx`, `md`, `html`); completed jobs list these links under `downloads`. In the interface, **Write article** on a checked answer asks for the length and style, shows progress, and offers PDF, Word, Markdown and HTML downloads.
+
+The response has a `job_id`; poll `GET /articles/{job_id}` until `status` is `completed` (the result holds `markdown`, `sentences`, `references`, `stats` and `removed_sentences`) or `failed`. Give `session_id` to use a session's uploaded documents, and `callback_url` to receive the finished job by POST. Jobs run one at a time (free-tier rate limits) and are saved under `data/articles/`. A two-question article uses roughly 10 to 20 model requests.
+
+**n8n:** `start.ps1` starts a local n8n at http://127.0.0.1:5678 with `AGENT_API_URL` and `AGENT_API_KEY` set. Import `ops/n8n/article-workflow.json` (or run `docker compose exec n8n n8n import:workflow --input=/workflows/article-workflow.json`), edit the topic in **Article request**, and run it: it starts the job, checks every 20 seconds, and ends with the verified article. Add a node after **Verified article** to publish it (Google Docs, WordPress, email, a file).
+
 ## Common API calls
 
 Upload synchronously:

@@ -330,3 +330,38 @@ def test_empty_web_results_retry_keywords_and_are_never_cached(monkeypatch):
     assert len(queries) == 2  # the full sentence, then its key terms
     assert "unresponsive: google" in warnings[0]
     assert not external._cache  # an empty result must not hide the web next time
+
+
+def test_saved_answer_keeps_passages_the_checker_read_but_did_not_cite(monkeypatch):
+    from agent.answers import AnswerSegment
+
+    saved = {}
+
+    class FakeCatalog:
+        def add_audit(self, session_id, event, details, created_at, *args, **kwargs):
+            saved.update(details)
+            return uuid4()
+
+        def get_audit(self, session_id, audit_id):
+            return {"event": "answer_verified", "details": saved, "created_at": "2026-12-22"}
+
+    monkeypatch.setattr(main, "_catalog", lambda: FakeCatalog())
+    content = _content("custom")
+    content.stage = "verified"
+    content.segments = [
+        AnswerSegment(
+            id="c1",
+            text="LBVs are hot.",
+            citations=["doc:1:1"],
+            verification_citations=["doc:1:1"],
+            evidence_considered=["doc:1:1", "web:abc"],
+            verdict="supported",
+        )
+    ]
+    content.sources = {
+        "doc:1:1": {"text": "LBVs are hot.", "source_tier": "t0_user"},
+        "web:abc": {"text": "LBVs are very hot.", "source_tier": "t3_web"},
+        "web:unused": {"text": "Unrelated.", "source_tier": "t3_web"},
+    }
+    main._save_version(uuid4(), content)
+    assert set(saved["sources"]) == {"doc:1:1", "web:abc"}

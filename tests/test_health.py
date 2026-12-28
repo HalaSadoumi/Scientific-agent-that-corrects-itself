@@ -47,10 +47,16 @@ def test_dashboard_snapshot_is_session_scoped(tmp_path, monkeypatch) -> None:
     session = uuid4()
     Catalog(tmp_path / "catalog.sqlite3").add_document(
         {
-            "id": str(uuid4()), "session_id": str(session), "filename": "astro.txt",
-            "mime_type": "text/plain", "sha256": "a" * 64, "storage_key": "astro.txt",
-            "parser": "utf8-text", "page_count": 1,
-            "created_at": "2026-11-24T00:00:00+00:00", "source_tier": "t0_user",
+            "id": str(uuid4()),
+            "session_id": str(session),
+            "filename": "astro.txt",
+            "mime_type": "text/plain",
+            "sha256": "a" * 64,
+            "storage_key": "astro.txt",
+            "parser": "utf8-text",
+            "page_count": 1,
+            "created_at": "2026-11-24T00:00:00+00:00",
+            "source_tier": "t0_user",
         },
         [{"page": 1, "order": 0, "text": "NGC 123 was observed by Chandra."}],
     )

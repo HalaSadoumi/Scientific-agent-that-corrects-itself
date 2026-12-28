@@ -1,0 +1,338 @@
+{
+  "name": "SATCI - Verified article from a topic",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000001",
+      "name": "Run workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"topic\": \"Luminous blue variable stars\",\n  \"length\": \"report\",\n  \"instructions\": \"Formal tone for a general science audience.\",\n  \"external_sources\": [\n    \"scholarly\",\n    \"reference\",\n    \"web\"\n  ],\n  \"verification\": \"both\",\n  \"correct_flagged\": true\n}\n",
+        "options": {}
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000002",
+      "name": "Article request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENT_API_URL }}/articles",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000003",
+      "name": "Start article job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000004",
+      "name": "Wait 20 seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        0
+      ],
+      "webhookId": "6a0d6f2e-1c1a-4a54-9f39-0000000000aa"
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.AGENT_API_URL }}/articles/{{ $('Start article job').item.json.job_id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000005",
+      "name": "Check job status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c0a1b2c3-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "c0a1b2c3-0000-4000-8000-000000000002",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "failed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000006",
+      "name": "Finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c0a1b2c3-0000-4000-8000-000000000003",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000007",
+      "name": "Completed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ job_id: $json.job_id, title: $json.result.title, length: $json.result.length_label, markdown: $json.result.markdown, references: $json.result.references, stats: $json.result.stats, removed_sentences: $json.result.removed_sentences, downloads: $json.downloads }) }}",
+        "options": {}
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000008",
+      "name": "Verified article",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1540,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Article job failed: ' + $json.error }}"
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000009",
+      "name": "Article failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.AGENT_API_URL }}/articles/{{ $json.job_id }}/download?format=pdf",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "article"
+            }
+          }
+        }
+      },
+      "id": "6a0d6f2e-1c1a-4a54-9f39-000000000010",
+      "name": "Download PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -200
+      ]
+    }
+  ],
+  "connections": {
+    "Run workflow": {
+      "main": [
+        [
+          {
+            "node": "Article request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Article request": {
+      "main": [
+        [
+          {
+            "node": "Start article job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start article job": {
+      "main": [
+        [
+          {
+            "node": "Wait 20 seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 20 seconds": {
+      "main": [
+        [
+          {
+            "node": "Check job status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check job status": {
+      "main": [
+        [
+          {
+            "node": "Finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finished?": {
+      "main": [
+        [
+          {
+            "node": "Completed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 20 seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed?": {
+      "main": [
+        [
+          {
+            "node": "Verified article",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Article failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verified article": {
+      "main": [
+        [
+          {
+            "node": "Download PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "id": "3U3c79ndAZpXkyt0"
+}

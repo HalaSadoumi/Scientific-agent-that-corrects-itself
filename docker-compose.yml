@@ -68,6 +68,31 @@ services:
       - ./ops/searxng/settings.yml:/etc/searxng/settings.yml:ro
     restart: unless-stopped
 
+  # Self-hosted workflow automation: generates verified, referenced articles by
+  # calling the agent's /articles API on the host. UI: http://127.0.0.1:5678
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      N8N_SECURE_COOKIE: "false"
+      WEBHOOK_URL: http://localhost:${N8N_PORT:-5678}/
+      GENERIC_TIMEZONE: ${TZ:-Europe/Paris}
+      TZ: ${TZ:-Europe/Paris}
+      # The workflow reads the agent's key from $env; nothing else is exposed.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      AGENT_API_URL: http://host.docker.internal:8000
+      AGENT_API_KEY: ${AUTOMATION_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    volumes:
+      - n8ndata:/home/node/.n8n
+      - ./ops/n8n:/workflows:ro
+    restart: unless-stopped
+
   # --- MLOps (start with: docker compose --profile mlops up -d) ---------------
   mlflow:
     image: ghcr.io/mlflow/mlflow:v3.18.0
@@ -132,3 +157,4 @@ volumes:
   mlflowdata:
   promdata:
   grafanadata:
+  n8ndata:

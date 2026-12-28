@@ -140,7 +140,9 @@ class Catalog:
                     SELECT id, details, created_at, ROW_NUMBER() OVER (
                         PARTITION BY COALESCE(
                             json_extract(details, '$.versions[0].audit_log_id'), id)
-                        ORDER BY created_at DESC
+                        -- Equal timestamps happen on Windows; the later version wins.
+                        ORDER BY created_at DESC,
+                            COALESCE(json_array_length(details, '$.versions'), 0) DESC
                     ) AS revision
                     FROM audit_log WHERE session_id = ?
                     AND event IN ('answer_drafted','answer_verified','answer_corrected')
@@ -472,7 +474,8 @@ class PostgresCatalog:
         query = """SELECT id, details, created_at FROM (
                     SELECT id, details, created_at, ROW_NUMBER() OVER (
                         PARTITION BY COALESCE(details->'versions'->0->>'audit_log_id', id::text)
-                        ORDER BY created_at DESC
+                        ORDER BY created_at DESC,
+                            COALESCE(jsonb_array_length(details->'versions'), 0) DESC
                     ) AS revision
                     FROM audit_log WHERE session_id = %s
                     AND event IN ('answer_drafted','answer_verified','answer_corrected')
