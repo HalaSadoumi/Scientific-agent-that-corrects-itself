@@ -57,6 +57,8 @@ class Version(BaseModel):
 
 
 class AnswerContent(BaseModel):
+    document_ids: list[str] | None = None
+    document_names: dict[str, str] = Field(default_factory=dict)
     stage: Stage = "verified"
     question: str
     include_scholarly: bool = False

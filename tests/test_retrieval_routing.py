@@ -141,3 +141,13 @@ def test_rebuild_uses_only_stored_session_passages(tmp_path, monkeypatch) -> Non
     assert captured[0]["session_id"] == str(sid)
     assert captured[0]["text"] == "TRAPPIST-1 b with JWST."
     assert client.get(path + "/snapshot").json()["document_count"] == 1
+
+
+def test_local_graph_for_selected_papers():
+    from agent.retrieval.graph import local_search, local_snapshot
+
+    rows = [{"text": "LIGO observed GW150914."}, {"text": "JWST studied TRAPPIST-1 b."}]
+    assert local_snapshot([])["entity_count"] == 0
+    assert local_snapshot(rows)["relationship_count"] == 2
+    assert [h["text"] for h in local_search(rows, "GW150914", 5)] == [rows[0]["text"]]
+    assert not local_search(rows[1:], "GW150914", 5)

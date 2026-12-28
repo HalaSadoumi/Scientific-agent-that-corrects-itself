@@ -2,9 +2,20 @@
 
 The scientific verification agent turns uploaded documents into cited answers. Users can verify each claim and correct flagged statements while retaining an audit trail. See [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md) for a detailed explanation of every project area and setting.
 
+## Document library and chats
+
+This is a single-user app. Keep the API on localhost because the library lists every upload and chat in the configured catalog.
+
+- Open **Library** or **Choose papers** to preview and check papers. Uploading selects the new files together. **Clear all** lets you use only the checked external sources.
+- **New chat** starts with no papers selected. **Conversation history** reopens earlier chats. Each browser remembers the last selection per chat.
+- Each new answer saves its paper IDs and names for verification and correction. Renaming changes the display name. Removing hides a paper until you restore it under **Show removed papers**. Both actions preserve the original upload and saved answers.
+- Evidence search, statistics and the graph use the current selection. If configured Neo4j is unreachable, the graph can show locally computed links from the same passages.
+
+API clients can list papers and chats with GET `/library`. Send `document_ids` as a JSON array on a draft or answer request. For retrieval, snapshot, graph, graph search or rebuild, pass `?documents=id1,id2`. An empty array or `?documents=` selects no files. Omitting the field keeps the original session behavior for legacy clients.
+
 ## What works now
 
-- Upload a question and PDF, DOCX, HTML, TXT, Markdown, or image files to a session.
+- Upload a question and PDF, DOCX, HTML, TXT, Markdown, or image files to the library.
 - Extract and clean document text across supported formats, preserve PDF page numbers and scientific content, and use Tesseract OCR for images or textless PDF pages when Tesseract is installed.
 - Search evidence with SQLite FTS5 BM25; optionally add semantic embeddings and hybrid rank fusion through an explicitly configured OpenAI-compatible endpoint.
 - Select a free local AstroBERT astronomy embedding backend, keyword-only mode, or an external embeddings API. Local embeddings keep passage text on the computer.
@@ -79,7 +90,7 @@ Redis, the Redis exporter, Prometheus, Grafana, the API and the ingestion worker
 The scripts use the SQLite catalog by default. If you select PostgreSQL, start
 that database separately.
 
-Open [SATCI](http://127.0.0.1:8000), [Prometheus targets](http://127.0.0.1:9090/targets)
+Open [SATCI](http://127.0.0.1:8000), [Prometheus targets](http://127.0.0.1:19090/targets)
 or [Garage and Redis](http://127.0.0.1:3000/d/agent-infrastructure/garage-and-redis).
 Host process logs are in `data/logs/`. Run `.\stop.ps1` to stop the stack and
 keep its data volumes. The worker gets up to 60 seconds to drain queued jobs.
@@ -87,7 +98,7 @@ If work remains, retry the stop command after it finishes.
 
 ## MLOps: metrics, dashboards, experiment tracking
 
-The API exposes Prometheus metrics at `GET /metrics` (turn off with `METRICS_ENABLED=false`); the worker serves its own on `127.0.0.1:${WORKER_METRICS_PORT:-9101}`. Metrics cover request rate and latency, retrieval latency per route, cache hit ratio, LLM latency and errors per role/model, claim verdicts, answer supported-ratio, router reward, and ingestion job outcomes. Labels never contain questions, filenames, or session IDs.
+The API exposes Prometheus metrics at `GET /metrics` (turn off with `METRICS_ENABLED=false`); the worker serves its own on `127.0.0.1:${WORKER_METRICS_PORT:-19101}`. Metrics cover request rate and latency, retrieval latency per route, cache hit ratio, LLM latency and errors per role/model, claim verdicts, answer supported-ratio, router reward, and ingestion job outcomes. Labels never contain questions, filenames, or session IDs.
 
 Start MLflow, Prometheus, and Grafana (Docker Desktop must be running):
 
@@ -97,7 +108,7 @@ docker compose --profile mlops up -d mlflow prometheus grafana
 ```
 
 - MLflow UI: http://127.0.0.1:5000. Log retrieval benchmarks with `uv run python -m agent.retrieval.benchmark --documents benchmarks/corpus --qrels benchmarks/qrels.jsonl --mlflow`. With `MLFLOW_LOG_ANSWERS=true`, every `/answer` is logged as a run with its models, route, verdict counts and supported/flag ratio, plus a `verification_report.md` artifact listing each claim, its verdict and the verifier's notes (evidence passages are not uploaded). Copy answers already in the audit log into MLflow, without any model calls, with `uv run python -m agent.mlops.backfill`.
-- Prometheus: http://127.0.0.1:9090 (scrapes the API, worker, Garage, Redis exporter and itself).
+- Prometheus: http://127.0.0.1:19090 (scrapes the API, worker, Garage, Redis exporter and itself).
 - Grafana: http://127.0.0.1:3000 (login from `GRAFANA_ADMIN_USER`/`GRAFANA_ADMIN_PASSWORD`). Both "Agent overview" and "Garage and Redis" are provisioned automatically.
 
 Tracking is best-effort: if MLflow is unreachable the answer or benchmark still completes.

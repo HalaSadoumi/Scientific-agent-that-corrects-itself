@@ -174,6 +174,62 @@ def _content(mode):
     )
 
 
+def test_saved_history_retains_uncited_evidence_and_rechecks(tmp_path, monkeypatch):
+    settings = main.get_settings().model_copy(
+        update={"data_dir": str(tmp_path), "storage_backend": "sqlite"}
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    session = uuid4()
+    content = _content("custom")
+    content.stage = "corrected"
+    content.segments = [
+        main.AnswerSegment(
+            id="c1", text="Stars shine.", citations=["doc"], evidence_considered=["doc", "web"]
+        )
+    ]
+    content.changes = [{"recheck": {"evidence_considered": ["extra"]}}]
+    content.sources = {
+        "doc": {"text": "Stars shine.", "source_tier": "t0_user"},
+        "web": {"text": "Uncited.", "source_tier": "t3_web", "url": "https://example.org"},
+        "extra": {"text": "Rechecked.", "source_tier": "t2_reference"},
+        "unused": {"text": "Not retrieved for the verifier."},
+    }
+    saved = main._save_version(session, content)
+    client = TestClient(app)
+    item = client.get(f"/sessions/{session}/history").json()["items"][0]
+    assert item["sources"] == saved.sources
+    assert set(saved.sources) == {"doc", "web", "extra"}
+    assert saved.sources["web"]["text"] == "Uncited."
+    assert saved.segments[0].citations == ["doc"]
+
+
+def test_same_url_preserves_different_passages(monkeypatch):
+    def gather(q, *args):
+        return [
+            {"id": "web:x", "url": "https://example.org", "text": q, "source_tier": "t3_web"}
+        ], []
+
+    monkeypatch.setattr(main, "gather_external", gather)
+    sources, evidence = {}, []
+    for query in ("First", "Second", "Second"):
+        main._add_external(query, ["web"], 1, sources, evidence, [])
+    assert len(sources) == 2
+    assert [sources[e["id"]]["text"] for e in evidence] == ["First", "Second", "Second"]
+
+
+def test_web_only_excludes_draft_document_even_from_citation_review(monkeypatch):
+    content = _content("custom")
+    content.verification_documents = False
+    content.verification_sources = ["web"]
+    content.sources = {"doc": {"document_id": "a", "text": "Uploaded text"}}
+    content.segments = [main.AnswerSegment(id="c1", text="Test", citations=["doc"])]
+    monkeypatch.setattr(main, "_evidence_for", lambda *args: [])
+    batches = []
+    monkeypatch.setattr(main, "_check_batch", lambda batch, *args: batches.append(batch) or [])
+    main._check_segments(uuid4(), content, content.segments)
+    assert batches[0][0]["citation_only"] == []
+
+
 def test_claim_evidence_follows_verification_mode(monkeypatch) -> None:
     fetched = []
 
