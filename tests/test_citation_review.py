@@ -318,3 +318,75 @@ def test_decomposition_does_not_resubmit_a_rate_limited_request(monkeypatch):
     with pytest.raises(main.HTTPException, match="HTTP 429"):
         main._atomic_claims(draft)
     assert calls == ["writer"]
+
+
+def test_list_sentence_may_split_into_more_than_six_claims():
+    text = "Astronomers measure mass, age, metallicity, variability, distance, radius and spin."
+    segment = AnswerSegment(id="c1", text=text, citations=["1:1"])
+    parts = [
+        f"Astronomers measure {p}."
+        for p in ["mass", "age", "metallicity", "variability", "distance", "radius", "spin"]
+    ]
+    assert len(expand_claims([segment], [{"id": "c1", "claims": parts}])) == 7
+
+
+def test_bad_split_keeps_only_that_sentence_whole_when_lenient():
+    good = AnswerSegment(
+        id="c1", text="Stars fuse hydrogen, and they emit light.", citations=["1:1"]
+    )
+    bad = AnswerSegment(
+        id="c2", text="Observed 503 K, whereas a model predicts 400 K.", citations=["1:2"]
+    )
+    groups = [
+        {"id": "c1", "claims": ["Stars fuse hydrogen.", "Stars emit light."]},
+        {"id": "c2", "claims": [f"Part {i}." for i in range(12)]},  # too many parts
+    ]
+    with pytest.raises(ValueError):
+        expand_claims([good, bad], groups)  # strict by default: caller retries
+    kept: list[str] = []
+    atoms = expand_claims([good, bad], groups, kept)
+    assert kept == ["c2"]
+    assert [a.text for a in atoms] == ["Stars fuse hydrogen.", "Stars emit light.", bad.text]
+    # A split that changes a number is also kept whole rather than trusted.
+    kept = []
+    atoms = expand_claims(
+        [bad], [{"id": "c2", "claims": ["Observed 500 K.", "Model 400 K."]}], kept
+    )
+    assert kept == ["c2"] and [a.text for a in atoms] == [bad.text]
+
+
+def test_verification_continues_when_decomposition_fails_twice(monkeypatch):
+    from agent.answers import AnswerContent
+    from agent.api import main
+
+    settings = main.get_settings().model_copy(
+        update={
+            "llm_api_base": "http://local.test",
+            "llm_model": "writer",
+            "llm_api_key": "k",
+            "groq_api_key": "k",
+        }
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    calls = []
+
+    def too_many_parts(**kwargs):
+        calls.append(1)
+        return {
+            "_model_used": "writer",
+            "groups": [{"id": "c1", "claims": [f"Part {i}." for i in range(12)]}],
+        }
+
+    monkeypatch.setattr(main, "chat_json", too_many_parts)
+    text = "Astronomers measure mass, age and metallicity, and they model winds."
+    content = AnswerContent(
+        stage="draft",
+        question="Q?",
+        generation_model="writer",
+        sources={},
+        segments=[AnswerSegment(id="c1", text=text, citations=["1:1"])],
+    )
+    claims = main._atomic_claims(content)
+    assert len(calls) == 2  # one retry, then the safe fallback
+    assert [c.text for c in claims] == [text]
+    assert "C1 could not be split safely" in content.evidence_warnings[0]

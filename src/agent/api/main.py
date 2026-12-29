@@ -1089,7 +1089,6 @@ def _save_version(session_id: UUID, content: AnswerContent) -> AnswerResponse:
     # Each version has exactly one successor. Retrying a request is safe even from two tabs.
     parent = content.versions[-1].audit_log_id if content.versions else None
     audit_id = uuid5(session_id, str(parent)) if parent else uuid4()
-<<<<<<< HEAD
     # Keep every passage the checker read, not only cited ones, so "Evidence the checker
     # read" can show its text and tier (web passages were dropped before).
     fields = ("citations", "verification_citations", "original_citations", "evidence_considered")
@@ -1099,26 +1098,6 @@ def _save_version(session_id: UUID, content: AnswerContent) -> AnswerResponse:
         for field in fields:
             cited.update(recheck.get(field, []))
     content.sources = {k: v for k, v in content.sources.items() if k in cited}
-=======
-    retained = {
-        key
-        for s in content.segments
-        for key in s.citations
-        + s.verification_citations
-        + s.original_citations
-        + s.evidence_considered
-    }
-    for change in content.changes:
-        recheck = change.get("recheck", {})
-        for field in (
-            "citations",
-            "verification_citations",
-            "original_citations",
-            "evidence_considered",
-        ):
-            retained.update(recheck.get(field, []))
-    content.sources = {k: v for k, v in content.sources.items() if k in retained}
->>>>>>> 146c918c247056c23978092ae4268f71692fd9d7
     event = {
         "draft": "answer_drafted",
         "verified": "answer_verified",
@@ -1347,6 +1326,7 @@ def _atomic_claims(content: AnswerContent) -> list[AnswerSegment]:
         "requested_ids": requested,
         "sentences": [{"id": s.id, "text": s.text} for s in segments],
     }
+    data: dict[str, Any] = {}
     for attempt in range(2):
         try:
             with metrics.timed(metrics.LLM_LATENCY, role="decomposition", model=settings.llm_model):
@@ -1368,9 +1348,27 @@ def _atomic_claims(content: AnswerContent) -> list[AnswerSegment]:
             return result
         except (ValueError, ModelServiceError) as exc:
             metrics.LLM_ERRORS.labels("decomposition", settings.llm_model).inc()
-            if attempt or isinstance(exc, ModelServiceError):
+            if isinstance(exc, ModelServiceError):
                 raise HTTPException(502, f"Could not separate claims safely: {exc}") from exc
-    raise AssertionError("Unreachable")
+            if attempt:
+                break
+    # Both splits had a problem. Keep only the offending sentences whole (checked as
+    # complete sentences) instead of failing the whole verification.
+    kept_whole: list[str] = []
+    try:
+        result = expand_claims(segments, data.get("groups"), kept_whole)
+    except ValueError as exc:
+        raise HTTPException(502, f"Could not separate claims safely: {exc}") from exc
+    if kept_whole:
+        note = (
+            f"Sentence(s) {', '.join(k.upper() for k in kept_whole)} could not be split "
+            "safely into single claims, so each was checked as a whole sentence."
+        )
+        if note not in content.evidence_warnings:
+            content.evidence_warnings.append(note)
+    if len(result) > len(segments) and _model_identity(str(data.get("_model_used") or "")):
+        content.decomposition_model = str(data.get("_model_used"))
+    return result
 
 
 def _check_segments(

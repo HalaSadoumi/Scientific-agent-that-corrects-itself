@@ -948,13 +948,9 @@
       if (!ids.length) return "";
       const groups = {};
       for (const id of ids) {
-<<<<<<< HEAD
         const prefix = id.split(":")[0];
         const guessed = {web:"t3_web", wiki:"t2_reference", arxiv:"t1_scholarly", openalex:"t1_scholarly"}[prefix];
-        const tier = (sources[id] || {}).source_tier || guessed || "t0_user";
-=======
-        const tier = sources[id]?.source_tier || "unknown";
->>>>>>> 146c918c247056c23978092ae4268f71692fd9d7
+        const tier = (sources[id] || {}).source_tier || guessed || "unknown";
         (groups[tier] = groups[tier] || []).push(id);
       }
       const names = {t0_user:"documents", t1_scholarly:"scholarly", t2_reference:"reference", t3_web:"web", unknown:"unavailable sources"};

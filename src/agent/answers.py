@@ -387,23 +387,45 @@ def _distinct_parts(original: str, parts: list[str]) -> list[str]:
     return result
 
 
-def expand_claims(segments: list[AnswerSegment], groups: Any) -> list[AnswerSegment]:
-    """Reject incomplete splits. Redirect dependencies to all children of a premise."""
+MAX_PARTS = 10  # a list sentence ("mass, age, metallicity, ...") can hold many claims
+
+
+def expand_claims(
+    segments: list[AnswerSegment], groups: Any, kept_whole: list[str] | None = None
+) -> list[AnswerSegment]:
+    """Reject incomplete splits. Redirect dependencies to all children of a premise.
+
+    Strict by default: any invalid split raises ValueError so the caller can retry.
+    With ``kept_whole`` (a list to fill), an invalid or missing split instead keeps that
+    sentence unsplit and records its ID. Checking a whole sentence is conservative:
+    it is only "supported" when evidence backs every part of it.
+    """
     requested = {s.id for s in segments if needs_split(s.text)}
     parts: dict[str, list[str]] = {}
+    invalid: set[str] = set()
+
+    def reject(key: str, reason: str) -> None:
+        if kept_whole is None:
+            raise ValueError(reason)
+        invalid.add(key)
+
     for group in groups if isinstance(groups, list) else []:
         if not isinstance(group, dict) or not isinstance(group.get("id"), str):
             continue
         key, values = group["id"], group.get("claims")
         if key not in requested:
             continue
-        if key in parts or not isinstance(values, list) or not 1 <= len(values) <= 6:
-            raise ValueError("Invalid decomposition group")
+        if key in parts or not isinstance(values, list) or not 1 <= len(values) <= MAX_PARTS:
+            reject(key, "Invalid decomposition group")
+            continue
         if any(not isinstance(v, str) or not v.strip() for v in values):
-            raise ValueError("Empty atomic claim")
+            reject(key, "Empty atomic claim")
+            continue
         parts[key] = list(dict.fromkeys(" ".join(v.split()) for v in values))
-    if set(parts) != requested:
-        raise ValueError("Incomplete decomposition")
+    for key in requested - set(parts):
+        reject(key, "Incomplete decomposition")
+    for key in invalid:
+        parts.pop(key, None)
     expanded: list[AnswerSegment] = []
     children: dict[str, list[str]] = {}
     for segment in segments:
@@ -413,7 +435,10 @@ def expand_claims(segments: list[AnswerSegment], groups: Any) -> list[AnswerSegm
         else:
             texts = _distinct_parts(segment.text, texts)
         if measurements(segment.text) != measurements(" ".join(texts)):
-            raise ValueError("Decomposition changed a numerical value")
+            if kept_whole is None:
+                raise ValueError("Decomposition changed a numerical value")
+            invalid.add(segment.id)
+            texts = [segment.text]
         prior = [c for p in segment.depends_on for c in children.get(p, [])]
         siblings: list[str] = []
         children[segment.id] = siblings
@@ -430,6 +455,8 @@ def expand_claims(segments: list[AnswerSegment], groups: Any) -> list[AnswerSegm
             )
             # Conservative cascade within a sentence when an earlier clause changes.
             siblings.append(key)
+    if kept_whole is not None:
+        kept_whole.extend(sorted(invalid))
     return expanded
 
 
