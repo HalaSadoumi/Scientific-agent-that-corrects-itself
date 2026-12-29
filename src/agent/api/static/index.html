@@ -553,19 +553,58 @@
 
 
     /* ===== Landing: a living planet and two ways in ===== */
-    .landing { position:fixed; inset:0; z-index:30; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-      align-items:center; padding:clamp(24px,5vw,72px); overflow:hidden;
+    .landing { position:fixed; inset:0; z-index:30; display:block; overflow-x:hidden; overflow-y:auto; scroll-behavior:smooth;
       background:radial-gradient(60% 70% at 72% 50%,rgba(124,58,237,.16),transparent 70%),linear-gradient(90deg,rgba(4,5,13,.92),rgba(4,5,13,.35) 55%,transparent);
       transition:opacity .7s ease,transform .7s ease,filter .7s ease; }
     .landing.leaving { opacity:0; transform:scale(1.04); filter:blur(6px); pointer-events:none; }
     /* While the landing or Astra is open, hide the workspace (the starfield stays behind). */
     body:has(#landing:not([hidden])) .shell,body:has(#avatar-stage:not([hidden])) .shell { visibility:hidden; }
-    #planet { position:absolute; inset:0; width:100%; height:100%; }
+    /* Sticky, not fixed: wheel and touch scrolling over the planets then scroll the landing
+       (over a fixed element the browser tries to scroll the page behind instead). */
+    #planet { position:sticky; top:0; display:block; width:100%; height:100vh; margin-bottom:-100vh; touch-action:pan-y; }
+    .landing-hero { position:relative; min-height:100vh; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; padding:clamp(24px,5vw,72px); pointer-events:none; }
+    .landing-hero > * { pointer-events:auto; }
+    .landing-hero .landing-copy { pointer-events:none; }
+    .scroll-hint { position:absolute; left:50%; top:calc(100vh - 62px); transform:translateX(-50%); font:600 12px/1 var(--mono); letter-spacing:.18em; text-transform:uppercase;
+      color:var(--muted); text-decoration:none; padding:10px 16px; border-radius:999px; border:1px solid var(--line); background:rgba(6,8,22,.5); }
+    .scroll-hint span { display:inline-block; animation:bob 1.6s ease-in-out infinite; }
+    @keyframes bob { 50% { transform:translateY(4px); } }
+    .about { position:relative; z-index:1; max-width:1100px; margin:0 auto; padding:90px clamp(20px,5vw,60px); }
+    .about::before { content:""; position:absolute; inset:30px 0; z-index:-1; border-radius:28px; background:rgba(6,8,22,.9); border:1px solid var(--line); backdrop-filter:blur(14px); }
+    .about h2 { font:700 clamp(28px,3.4vw,44px)/1.1 var(--serif); letter-spacing:-.02em; color:var(--ink); max-width:780px; }
+    .about-lead { margin:18px 0 34px; font-size:17px; line-height:1.65; color:var(--body); max-width:760px; }
+    .about-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+    .about-grid article { padding:22px; border-radius:18px; background:var(--glass); border:1px solid var(--line); }
+    .about-grid span { font:600 12px var(--mono); color:var(--cyan); letter-spacing:.14em; }
+    .about-grid h3 { margin:10px 0 8px; font-size:20px; color:var(--ink); }
+    .about-grid p { color:var(--body); line-height:1.6; font-size:14.5px; }
+    .contact { padding-bottom:60px; } .contact-actions a.choice { text-decoration:none; }
+    /* Planet close-up: facts panel */
+    .planet-detail { position:fixed; left:clamp(16px,5vw,72px); top:50%; transform:translateY(-50%); z-index:3; width:min(420px,calc(100vw - 32px)); padding:26px;
+      border-radius:22px; background:rgba(8,11,30,.86); border:1px solid rgba(94,231,255,.3); backdrop-filter:blur(16px); box-shadow:0 30px 60px -30px rgba(0,0,0,.9);
+      animation:rise .45s ease-out both; }
+    .planet-detail .eyebrow { margin-bottom:12px; }
+    .planet-detail h2 { font:700 40px/1 var(--serif); color:var(--ink); }
+    .planet-detail .tagline { margin:10px 0 18px; color:var(--body); line-height:1.55; }
+    .planet-stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:16px; }
+    .planet-stats div { padding:10px 12px; border-radius:12px; background:rgba(255,255,255,.04); border:1px solid var(--line); }
+    .planet-stats small { display:block; font:600 10.5px var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+    .planet-stats b { font-size:15px; color:var(--ink); }
+    .planet-detail .fun { padding:12px 14px; border-radius:12px; background:linear-gradient(135deg,rgba(94,231,255,.08),rgba(167,139,250,.10)); color:var(--ink); line-height:1.5; font-size:14px; margin-bottom:18px; }
+    .planet-detail .detail-actions { display:flex; flex-wrap:wrap; gap:8px; }
+    .planet-detail .note { margin-top:12px; font-size:11.5px; color:var(--muted); }
+    body:has(#planet-detail:not([hidden])) .landing-hero .landing-copy,body:has(#planet-detail:not([hidden])) .scroll-hint { opacity:0; transition:opacity .4s; pointer-events:none; }
+    @media(max-width:900px) { .landing-hero { grid-template-columns:1fr; align-content:end; padding-bottom:70px; } .about-grid { grid-template-columns:1fr; }
+      .planet-detail { top:auto; bottom:16px; transform:none; max-height:60vh; overflow:auto; } }
     .solar-labels { position:absolute; inset:0; pointer-events:none; }
     .planet-label { position:fixed; left:0; top:0; pointer-events:auto; padding:3px 9px; border-radius:999px; font:600 11px/1.4 var(--mono); letter-spacing:.08em;
       color:#e6ecff; background:rgba(6,8,22,.55); border:1px solid rgba(140,160,255,.28); backdrop-filter:blur(6px); white-space:nowrap; cursor:pointer; }
     .planet-label:hover { color:#0a0820; background:var(--aurora); border-color:transparent; }
     .sun-label { color:#ffd9a0; border-color:rgba(255,190,90,.45); }
+    .solar-labels.focused .planet-label:not(.active) { opacity:.25; }
+    .solar-labels.away,.planet-card.away { opacity:0; pointer-events:none; transition:opacity .3s; }
+    .solar-labels.away .planet-label { pointer-events:none; }
+    .solar-labels.focused .planet-label.active { display:none; }
     .planet-card { position:fixed; z-index:2; transform:translate(-50%,calc(-100% - 12px)); max-width:260px; padding:12px 14px; border-radius:14px; pointer-events:none;
       background:rgba(10,13,34,.92); border:1px solid rgba(94,231,255,.35); box-shadow:0 18px 40px -18px rgba(0,0,0,.9); display:grid; gap:4px; animation:rise .2s ease-out both; }
     .planet-card b { color:var(--cyan); font-size:15px; } .planet-card span { font-size:13.5px; line-height:1.45; color:var(--ink); }
@@ -632,6 +671,12 @@
       background:rgba(8,11,30,.78); backdrop-filter:blur(18px); }
     .stage-panel header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:20px 22px; border-bottom:1px solid var(--line); }
     .stage-panel header b { display:block; font-size:20px; } .stage-panel header small { color:var(--muted); font-size:12.5px; }
+    .stage-actions { display:flex; gap:8px; }
+    .astra-history { max-height:42vh; overflow:auto; padding:14px 22px; border-bottom:1px solid var(--line); display:grid; gap:8px; background:rgba(4,6,18,.5); }
+    .astra-history h3 { font-size:12px; font-family:var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin:0 0 4px; }
+    .astra-history button.item { text-align:left; padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:rgba(255,255,255,.03); color:var(--ink); display:grid; gap:3px; }
+    .astra-history button.item:hover { border-color:rgba(94,231,255,.5); }
+    .astra-history small { color:var(--muted); font-size:11.5px; }
     .stage-log { overflow:auto; padding:20px 22px; display:grid; align-content:start; gap:14px; }
     .bubble { max-width:92%; padding:13px 16px; border-radius:16px; line-height:1.6; font-size:15px; animation:rise .35s ease-out both; overflow-wrap:anywhere; }
     .bubble.astra { background:var(--glass-2); border:1px solid var(--line); border-top-left-radius:4px; color:var(--ink); }
@@ -652,7 +697,7 @@
     .stage-credit { padding:0 22px 16px; font-size:11px; line-height:1.5; color:var(--muted); }
     .stage-credit a { color:var(--muted); }
     @media(max-width:900px) {
-      .landing { grid-template-columns:1fr; align-content:end; padding-bottom:40px; background:linear-gradient(0deg,rgba(4,5,13,.95) 30%,transparent); }
+      .landing { background:linear-gradient(0deg,rgba(4,5,13,.95) 30%,transparent); }
       #planet { right:auto; left:50%; top:4%; transform:translateX(-50%); width:110vw; height:110vw; }
       .landing-actions { grid-template-columns:1fr; }
       .avatar-stage { grid-template-columns:1fr; grid-template-rows:42vh minmax(0,1fr); }
@@ -715,6 +760,8 @@
     <canvas id="planet" aria-hidden="true"></canvas>
     <div id="solar-labels" class="solar-labels"></div>
     <div id="planet-card" class="planet-card" role="status" hidden></div>
+    <aside id="planet-detail" class="planet-detail" aria-live="polite" hidden></aside>
+    <div class="landing-hero">
     <div class="landing-copy">
       <p class="eyebrow">AstroVerify · for astronomy lovers &amp; students</p>
       <h1 class="landing-title">The universe, explained.<br><em>Every fact checked.</em></h1>
@@ -728,8 +775,30 @@
         <button class="choice primary-choice" id="choose-chat" type="button"><span class="choice-icon"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></span><b>Ask your question</b><small>Chat with your papers and trusted sources.</small></button>
         <button class="choice" id="choose-avatar" type="button"><span class="choice-icon astra-mini"><img src="/static/avatar/astra-face.jpg" alt="" width="42" height="42"></span><b>Talk to Astra</b><small>Your astronomy guide. Speak or type.</small></button>
       </div>
-      <p class="landing-foot">Hover a planet for a fact, click it to ask about it · <kbd>Esc</kbd> opens the workspace</p>
+      <p class="landing-foot">Hover a planet for a fact, click it to fly there · <kbd>Esc</kbd> opens the workspace</p>
     </div>
+    <a class="scroll-hint" href="#about">About us <span aria-hidden="true">↓</span></a>
+    </div>
+    <section class="about" id="about" aria-labelledby="about-title">
+      <p class="eyebrow">About us</p>
+      <h2 id="about-title">Built by two engineering students, for everyone who looks up.</h2>
+      <p class="about-lead">We created AstroVerify to help astronomy lovers and students learn about the universe with answers they can trust. Every answer comes from real sources, and an independent AI checks each claim before you read it, so you always know what is supported, what is uncertain, and where it comes from.</p>
+      <div class="about-grid">
+        <article><span>01</span><h3>Ask</h3><p>Ask in the chat or talk to Astra. Use your own papers, or let AstroVerify search research papers, Wikipedia and the web.</p></article>
+        <article><span>02</span><h3>Verify</h3><p>Each sentence is split into single claims and checked by a second, independent model against the evidence.</p></article>
+        <article><span>03</span><h3>Learn</h3><p>Open the sources, fix unsupported claims, and turn verified answers into referenced articles and reports.</p></article>
+      </div>
+    </section>
+    <section class="about contact" id="contact" aria-labelledby="contact-title">
+      <p class="eyebrow">Contact</p>
+      <h2 id="contact-title">Questions, ideas or feedback?</h2>
+      <p class="about-lead">We would love to hear from you, whether you are a student, a teacher or simply curious about the sky.</p>
+      <div class="landing-actions contact-actions">
+        <a class="choice" href="https://github.com/HalaSadoumi/Scientific-agent-that-corrects-itself" target="_blank" rel="noopener noreferrer"><span class="choice-icon"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></span><b>Our project on GitHub</b><small>Read the code or open an issue to reach us.</small></a>
+        <button class="choice" type="button" id="contact-start"><span class="choice-icon"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></span><b>Start exploring</b><small>Open the workspace and ask your first question.</small></button>
+      </div>
+      <p class="landing-foot">© AstroVerify · an engineering student project · Astra avatar CC BY-NC 4.0 (Ready Player Me, via TalkingHead)</p>
+    </section>
   </section>
   <section id="avatar-stage" class="avatar-stage" aria-label="Talk to Astra" hidden>
     <div class="stage-3d">
@@ -738,7 +807,8 @@
       <div class="avatar-status" id="avatar-status">Loading Astra</div>
     </div>
     <div class="stage-panel">
-      <header><div><b>Astra</b><small>Astronomy guide · answers come from your sources</small></div><button class="btn" id="avatar-back" type="button">Back to workspace</button></header>
+      <header><div><b>Astra</b><small>Astronomy guide · answers come from your sources</small></div><div class="stage-actions"><button class="btn" id="avatar-history-toggle" type="button" aria-expanded="false">History</button><button class="btn" id="avatar-back" type="button">Back to workspace</button></div></header>
+      <div class="astra-history" id="avatar-history" hidden></div>
       <div class="stage-log" id="avatar-log" aria-live="polite"></div>
       <div class="stage-chips" id="avatar-chips"></div>
       <form class="stage-input" id="avatar-form">
@@ -859,7 +929,7 @@
 
       <section class="view" id="view-history">
         <div class="page-head"><h1>Conversation history</h1><p class="intro">Open a draft to verify it or review the evidence and changes to a saved answer.</p></div>
-        <label>Conversation<select id="chat-list"></select></label><button class="btn" data-go="chat">Continue chat</button><div class="history-list" id="query-history-list"><div class="empty">Loading conversation history…</div></div>
+        <label>Conversation<select id="chat-list"></select></label><button class="btn" id="continue-chat" data-go="chat">Continue chat</button><div class="history-list" id="query-history-list"><div class="empty">Loading conversation history…</div></div>
       </section>
 
       <section class="view" id="view-pipeline">
@@ -1163,6 +1233,7 @@
       if(busyAnswers.size || get("send-question").disabled || get("upload-button").disabled) {
         e.target.value=sessionId; return showToast("Please wait for the active request.");
       }
+      restoreChat=true;  // the user chose to reopen this conversation
       setSession(e.target.value);
     };
     get("paper-filter").oninput=renderLibrary;
@@ -1841,6 +1912,9 @@
       }
     });
     const historyLabel = item => `${new Date(item.created_at).toLocaleString()} · ${stageNames[item.stage]} · ${countLabel(item.segments.length,item.stage === "draft" ? "sentence" : "claim")}`;
+    // The chat shows only this visit's discussion. Past answers live in History, and are
+    // replayed into the chat only when the user deliberately reopens a conversation.
+    let restoreChat=false;
     async function refreshHistory() {
       const list=get("query-history-list");
       try {
@@ -1849,7 +1923,8 @@
         if (session !== sessionId) return;
         savedAnswers = data.items;
         const log=get("chat-log");
-        if(!log.childElementCount && !get("send-question").disabled && data.items.length) {
+        if(restoreChat && !log.childElementCount && !get("send-question").disabled && data.items.length) {
+          restoreChat=false;
           log.innerHTML=[...data.items].reverse().map(item=>`<div class="user-bubble">${escapeHtml(item.question)}</div><div class="assistant-block"><div class="assistant-mark">✦</div><div class="answer-card">${widget(item)}</div></div>`).join("");
           get("welcome").hidden=true;
         }
@@ -1969,6 +2044,10 @@
       if (button) {
         activate(button.dataset.go);
         if (button.id === "ask-files") { resizeQuestion(); questionBox.focus(); }
+        if (button.id === "continue-chat" && !get("send-question").classList.contains("is-stop")) {
+          // Reopen the chosen conversation in the chat.
+          get("chat-log").replaceChildren(); restoreChat=true; refreshHistory();
+        }
       }
     });
     document.addEventListener("keydown",event => { if (event.key === "Escape") hideMenus(); });
@@ -2163,6 +2242,7 @@
         setTimeout(() => { landing.hidden = true; then?.(); }, reduced ? 0 : 650);
       }
       $("choose-chat").onclick = () => leaveLanding(() => $("chat-question")?.focus());
+      $("contact-start").onclick = () => leaveLanding(() => $("chat-question")?.focus());
       $("choose-avatar").onclick = () => leaveLanding(openAvatar);
       document.addEventListener("keydown", e => { if (e.key === "Escape" && !landing.hidden) leaveLanding(); });
       $("home").addEventListener("click", () => { closeAvatar(); showLanding(); });
@@ -2180,6 +2260,18 @@
         {name: "Uranus", r: .33, orbit: 9.7, speed: .23, a: "#9fe3ea", b: "#5fbfcc", c: "#d6f6f8", kind: 1, tilt: 1.7, fact: "It spins on its side, tilted by about 98 degrees."},
         {name: "Neptune", r: .32, orbit: 10.9, speed: .18, a: "#3f6fd8", b: "#21409a", c: "#8fb0ff", kind: 1, fact: "It has the fastest winds ever measured in the Solar System."},
       ];
+      // Approximate reference values for the facts panel (NASA fact-sheet figures, rounded).
+      const DETAILS = {
+        Sun: {tag: "Our star: a ball of hot plasma powered by nuclear fusion in its core.", stats: [["Diameter", "1.39 million km"], ["Surface", "≈ 5,500 °C"], ["Age", "≈ 4.6 billion years"], ["Light to Earth", "≈ 8 minutes"]], fun: "It holds about 99.8% of all the mass in the Solar System."},
+        Mercury: {tag: "The smallest planet and the closest to the Sun.", stats: [["Diameter", "4,879 km"], ["Day (rotation)", "59 Earth days"], ["Year", "88 Earth days"], ["Moons", "0"]], fun: "With almost no atmosphere, its temperature swings from about 430 °C by day to −180 °C at night."},
+        Venus: {tag: "Similar in size to Earth, wrapped in thick clouds.", stats: [["Diameter", "12,104 km"], ["Day (rotation)", "243 Earth days"], ["Year", "225 Earth days"], ["Moons", "0"]], fun: "It spins backwards, and its day is longer than its year."},
+        Earth: {tag: "Our home: the only world known to host life.", stats: [["Diameter", "12,742 km"], ["Day (rotation)", "≈ 24 hours"], ["Year", "365.25 days"], ["Moons", "1"]], fun: "About 71% of its surface is covered by water."},
+        Mars: {tag: "The red planet, colored by iron oxide dust.", stats: [["Diameter", "6,779 km"], ["Day (rotation)", "24.6 hours"], ["Year", "687 Earth days"], ["Moons", "2"]], fun: "Olympus Mons, its giant volcano, is about 2.5 times taller than Mount Everest."},
+        Jupiter: {tag: "The largest planet, a gas giant made mostly of hydrogen and helium.", stats: [["Diameter", "139,820 km"], ["Day (rotation)", "≈ 10 hours"], ["Year", "≈ 11.9 Earth years"], ["Moons", "90+ known"]], fun: "The Great Red Spot is a storm wider than the whole Earth."},
+        Saturn: {tag: "The ringed giant, the second-largest planet.", stats: [["Diameter", "116,460 km"], ["Day (rotation)", "≈ 10.7 hours"], ["Year", "≈ 29.4 Earth years"], ["Moons", "140+ known"]], fun: "Its rings are made mostly of water ice, with some rock and dust."},
+        Uranus: {tag: "An ice giant tipped on its side.", stats: [["Diameter", "50,724 km"], ["Day (rotation)", "≈ 17.2 hours"], ["Year", "≈ 84 Earth years"], ["Moons", "28 known"]], fun: "Its axis is tilted by about 98 degrees, so it rolls around the Sun."},
+        Neptune: {tag: "The farthest planet, a deep-blue ice giant.", stats: [["Diameter", "49,244 km"], ["Day (rotation)", "≈ 16.1 hours"], ["Year", "≈ 165 Earth years"], ["Moons", "16 known"]], fun: "It has the fastest winds measured in the Solar System, over 2,000 km/h."},
+      };
       const NOISE = `
         float hash(vec3 p){ p = fract(p*0.3183099+0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
         float noise(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
@@ -2263,12 +2355,43 @@
             card.innerHTML = `<b>${name}</b><span>${fact}</span><small>Click to ask about ${name}</small>`;
             card.style.left = `${x}px`; card.style.top = `${y}px`; card.hidden = false;
           }
+          // Click a planet: the camera flies to it and a facts panel opens.
+          let focus = null;
+          const detail = $("planet-detail");
+          const askAbout = name => name === "Sun" ? "How does the Sun produce its energy?" : `What are the main characteristics of ${name}?`;
           function pick(name) {
-            const question = name === "Sun" ? "How does the Sun produce its energy?" : `What are the main characteristics of ${name}?`;
-            leaveLanding(() => { const box = $("chat-question"); box.value = question; box.focus(); box.dispatchEvent(new Event("input")); });
+            focus = name === "Sun" ? {name, obj: sun, r: 1.0} : (() => { const p = planets.find(x => x.body.name === name); return {name, obj: p.mesh, r: p.body.r}; })();
+            const d = DETAILS[name];
+            detail.innerHTML = `<p class="eyebrow">${name === "Sun" ? "Our star" : "Planet"} · close-up</p><h2>${name}</h2><p class="tagline">${d.tag}</p>
+              <div class="planet-stats">${d.stats.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("")}</div>
+              <p class="fun">${d.fun}</p>
+              <div class="detail-actions"><button class="btn primary" type="button" data-ask>Ask about ${name}</button><button class="btn" type="button" data-astra>Ask Astra</button><button class="btn" type="button" data-back>← Solar System</button></div>
+              <p class="note">Approximate reference values. Ask to get a verified, referenced answer.</p>`;
+            detail.hidden = false; card.hidden = true;
+            labels.classList.add("focused");
+            planets.forEach(p => p.label.classList.toggle("active", p.body.name === name));
+            sunLabel.classList.toggle("active", name === "Sun");
           }
+          function unfocus() { focus = null; detail.hidden = true; labels.classList.remove("focused"); }
+          detail.addEventListener("click", e => {
+            if (!focus) return;
+            const name = focus.name;
+            if (e.target.closest("[data-back]")) unfocus();
+            if (e.target.closest("[data-ask]")) { unfocus(); leaveLanding(() => { const box = $("chat-question"); box.value = askAbout(name); box.focus(); box.dispatchEvent(new Event("input")); }); }
+            if (e.target.closest("[data-astra]")) { unfocus(); leaveLanding(() => { openAvatar(); setTimeout(() => ask(askAbout(name)), 900); }); }
+          });
+          document.addEventListener("keydown", e => { if (e.key === "Escape" && focus) { e.stopImmediatePropagation(); unfocus(); } }, true);
+          // Planet names belong to the solar system: hide them once the visitor scrolls on.
+          landing.addEventListener("scroll", () => {
+            const away = landing.scrollTop > innerHeight * 0.45;
+            labels.classList.toggle("away", away); if (away) card.hidden = true;
+          }, {passive: true});
+          // ?planet=Saturn opens that close-up directly (shareable).
+          const wanted = startParams.get("planet");
+          const named = wanted && Object.keys(DETAILS).find(k => k.toLowerCase() === wanted.toLowerCase());
+          if (named) setTimeout(() => pick(named), 300);
           labels.addEventListener("pointerover", e => {
-            const l = e.target.closest(".planet-label"); if (!l) return;
+            const l = e.target.closest(".planet-label"); if (!l || focus) return;
             const r = l.getBoundingClientRect(), p = l.dataset.index !== undefined ? planets[l.dataset.index].body : null;
             showFact(p ? p.name : "Sun", p ? p.fact : SUN_FACT, r.left + r.width / 2, r.top);
           });
@@ -2281,7 +2404,7 @@
             const hit = raycaster.intersectObjects([sun, ...planets.map(p => p.mesh)])[0];
             hovered = hit ? (hit.object === sun ? {name: "Sun", fact: SUN_FACT} : planets.find(p => p.mesh === hit.object).body) : null;
             canvas.style.cursor = hovered ? "pointer" : "";
-            if (hovered) showFact(hovered.name, hovered.fact, e.clientX, e.clientY - 14); else card.hidden = true;
+            if (hovered && !focus) showFact(hovered.name, hovered.fact, e.clientX, e.clientY - 14); else card.hidden = true;
           });
           canvas.addEventListener("click", () => { if (hovered) pick(hovered.name); });
 
@@ -2297,6 +2420,8 @@
           }
           addEventListener("resize", size); size();
           const clock = new THREE.Clock(), v = new THREE.Vector3();
+          const camPos = new THREE.Vector3(0, 11, 25), camLook = new THREE.Vector3(0, -0.6, 0);
+          const wantPos = new THREE.Vector3(), wantLook = new THREE.Vector3(), focusPos = new THREE.Vector3();
           (function frame() {
             if (!landing.hidden && !document.hidden) {
               const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;  // getElapsedTime() would reset the delta
@@ -2304,13 +2429,29 @@
               const pace = reduced ? 0 : 1;
               planets.forEach(p => {
                 p.material.uniforms.uTime.value = t;
-                if (p !== hoveredPlanet()) p.pivot.rotation.y += dt * p.body.speed * 0.12 * pace;
+                if (p !== hoveredPlanet() && !(focus && focus.obj === p.mesh)) p.pivot.rotation.y += dt * p.body.speed * 0.12 * pace;
                 p.mesh.rotation.y += dt * 0.4 * pace;
               });
               // Gentle camera drift following the pointer.
-              const yaw = pointer.x * 0.25 + (reduced ? 0 : Math.sin(t * 0.05) * 0.15);
-              camera.position.set(Math.sin(yaw) * 25, 11 - pointer.y * 2.5, Math.cos(yaw) * 25);
-              camera.lookAt(0, -0.6, 0);
+              if (focus) {
+                focus.obj.getWorldPosition(focusPos);
+                // View from the Sun's side, offset sideways, so the planet's day side faces us.
+                const outward = focus.name === "Sun" ? new THREE.Vector3(0, 0, 1) : focusPos.clone().setY(0).normalize();
+                const side = new THREE.Vector3(-outward.z, 0, outward.x);
+                const dist = focus.r * 5.5;
+                wantPos.copy(focusPos)
+                  .addScaledVector(outward, focus.name === "Sun" ? dist : -dist * 0.55)
+                  .addScaledVector(side, focus.name === "Sun" ? 0 : dist * 0.85)
+                  .add(new THREE.Vector3(pointer.x * focus.r * 2, focus.r * 1.4 - pointer.y * focus.r, 0));
+                wantLook.copy(focusPos);
+              } else {
+                const yaw = pointer.x * 0.25 + (reduced ? 0 : Math.sin(t * 0.05) * 0.15);
+                wantPos.set(Math.sin(yaw) * 25, 11 - pointer.y * 2.5, Math.cos(yaw) * 25);
+                wantLook.set(0, -0.6, 0);
+              }
+              const ease = reduced ? 1 : 0.06;
+              camPos.lerp(wantPos, ease); camLook.lerp(wantLook, ease);
+              camera.position.copy(camPos); camera.lookAt(camLook);
               renderer.render(scene, camera);
               // Names follow their planets.
               const rect = canvas.getBoundingClientRect();
@@ -2558,6 +2699,7 @@
           });
           loader.stop(); thinking.remove(); controller = null;
           savedAnswers.unshift(data); addToChat(question, data);
+          rememberAstra(question, data);
           const text = data.segments.map(s => s.text).join(" ");
           const spoken = text.length > 900 ? text.slice(0, text.lastIndexOf(".", 900) + 1) + " The full answer is in the chat." : text;
           bubble("astra", words(text) + `<div class="bubble-links"><button class="btn primary" type="button" data-open-chat>Verify claims in chat</button></div>`);
@@ -2570,6 +2712,33 @@
           showStop(false);
         }
       }
+      // Astra keeps her own history of questions and answers (in this browser).
+      const ASTRA_KEY = "astra-history";
+      const loadAstra = () => { try { return JSON.parse(localStorage.getItem(ASTRA_KEY) || "[]"); } catch { return []; } };
+      function rememberAstra(question, data) {
+        const items = [{question, answer: data.segments.map(s => s.text).join(" "), id: data.audit_log_id, session: sessionId, at: new Date().toISOString()}, ...loadAstra()].slice(0, 40);
+        try { localStorage.setItem(ASTRA_KEY, JSON.stringify(items)); } catch {}
+        if (!$("avatar-history").hidden) renderAstraHistory();
+      }
+      function renderAstraHistory() {
+        const items = loadAstra();
+        $("avatar-history").innerHTML = `<h3>Past questions to Astra</h3>` + (items.length
+          ? items.map((item, i) => `<button type="button" class="item" data-astra="${i}"><b>${escapeHtml(item.question)}</b><small>${new Date(item.at).toLocaleString()}</small></button>`).join("")
+          : `<small>No questions yet. Ask Astra anything and it will appear here.</small>`);
+      }
+      $("avatar-history-toggle").onclick = () => {
+        const panel = $("avatar-history"), open = panel.hidden;
+        panel.hidden = !open; $("avatar-history-toggle").setAttribute("aria-expanded", String(open));
+        if (open) renderAstraHistory();
+      };
+      $("avatar-history").addEventListener("click", e => {
+        const button = e.target.closest("[data-astra]"); if (!button) return;
+        const item = loadAstra()[Number(button.dataset.astra)]; if (!item) return;
+        bubble("me", escapeHtml(item.question));
+        bubble("astra", words(item.answer) + `<div class="bubble-links"><button class="btn" type="button" data-open-history>Open in History to verify</button></div>`);
+        $("avatar-history").hidden = true; $("avatar-history-toggle").setAttribute("aria-expanded", "false");
+      });
+
       // The answer also lands in the chat, where it can be verified and turned into an article.
       function addToChat(question, data) {
         const log = $("chat-log");
@@ -2581,6 +2750,7 @@
       }
       $("avatar-log").addEventListener("click", e => {
         if (e.target.closest("[data-open-chat]")) { closeAvatar(); activate("chat"); $("chat-log").lastElementChild?.scrollIntoView({block: "start"}); }
+        if (e.target.closest("[data-open-history]")) { closeAvatar(); activate("history"); }
       });
 
       // Start last, once every function and variable above exists.
