@@ -1,0 +1,1535 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f6fd">
+  <title>AstroVerify · Scientific RAG</title>
+  <style>
+    :root {
+      color-scheme:light; --paper:#f9f6fd; --soft:#f1eef6; --ink:#18151c; --body:#4a4452;
+      --muted:#827a90; --line:#e1dbea; --green:#186852; --red:#a43e39; --amber:#905816;
+      --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+      --shadow:0 12px 30px -10px #18151c29; --rail:68px; --head:70px;
+    }
+    * { box-sizing:border-box; }
+    [hidden],.view:not(.active) { display:none!important; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:15px -apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Inter,Arial,sans-serif; }
+    button,input,select,textarea { font:inherit; color:inherit; }
+    button { padding:0; border:0; background:none; cursor:pointer; transition:background .16s,color .16s,border-color .16s; }
+    button:disabled { opacity:.52; cursor:wait; }
+    :focus-visible { outline:2px solid #766096; outline-offset:3px; }
+    button,input[type=checkbox],select { touch-action:manipulation; }
+    input { min-width:0; accent-color:var(--ink); }
+    h1,h2,h3,p { margin:0; }
+    h1 { font:400 38px/1.1 var(--serif); letter-spacing:-.014em; }
+    h1 em { color:var(--muted); font-style:normal; }
+    h2 { font-size:16px; font-weight:600; letter-spacing:-.02em; }
+    a { color:#594579; text-underline-offset:3px; }
+    .icon { display:inline-block; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex:none; vertical-align:middle; }
+    html { scrollbar-color:#77747a #252327; scroll-padding-top:calc(var(--head) + 16px); }
+    .shell { display:grid; grid-template-columns:var(--rail) minmax(0,1fr); min-height:100dvh; }
+    .sidebar { position:sticky; top:0; z-index:4; height:100dvh; display:flex; flex-direction:column; align-items:center; border-right:1px solid var(--line); background:var(--paper); }
+    .brand { display:grid; place-items:center; flex:0 0 var(--head); width:100%; }
+    .brand:hover { color:#766096; }
+    .brand:focus-visible { outline-offset:-4px; }
+    .brand .icon { width:28px; height:28px; }
+    .nav { flex:1; display:flex; flex-direction:column; min-height:0; gap:6px; padding:18px 0; }
+    .nav button,.icon-btn,#send-question { display:grid; place-items:center; }
+    .nav button { position:relative; width:40px; height:40px; min-height:32px; border-radius:10px; color:var(--muted); }
+    .nav button .icon { width:18px; height:18px; }
+    .nav button:is(:hover,.active),.icon-btn:hover { background:var(--soft); color:var(--ink); }
+    .nav .active { box-shadow:inset 0 0 0 1px #18151c0b,0 1px 2px #18151c05; }
+    .nav button span { display:none; position:absolute; left:calc(100% + 8px); white-space:nowrap; color:white; background:var(--ink); padding:6px 10px; font-size:12px; border-radius:4px; }
+    .nav button:is(:hover,:focus-visible) span { display:block; }
+    .workspace { min-width:0; isolation:isolate; }
+    .sky { position:fixed; inset:var(--head) 0 0 var(--rail); z-index:-1; pointer-events:none; overflow:hidden; color:#8673ac; opacity:.34; }
+    .sky svg { position:absolute; width:clamp(150px,18vw,290px); fill:currentColor; }
+    .sky polyline { fill:none; stroke:currentColor; stroke-width:.85; opacity:.5; }
+    .cassiopeia { left:2%; top:7%; }
+    .dipper { right:2%; bottom:6%; }
+    .workspace:not(:has(#view-chat.active)) .cassiopeia { left:auto; right:1%; top:0; width:min(12vw,180px); }
+    @media(max-width:1100px) {
+      .sky { opacity:.24; }
+      .sky svg { width:14vw; min-width:106px; }
+      .cassiopeia { left:1%; top:1%; }
+      .dipper { bottom:0; }
+    }
+    @media(max-width:680px),(max-height:450px) {
+      .sky { inset:var(--head) 0 56px; }
+      .cassiopeia { display:none; }
+      .dipper { bottom:2%; }
+    }
+    @media(forced-colors:active),print { .sky { display:none; } }
+    .topbar { display:flex; align-items:center; gap:18px; height:var(--head); padding:0 24px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--paper); z-index:3; }
+    #workspace-search,.top-actions,.check-inline,.suggestions,.filechip,.composer-foot,.attach,.btn,.upload-actions,.drawer-head { display:flex; align-items:center; }
+    #workspace-search { position:relative; flex:1; min-width:0; gap:12px; color:var(--muted); }
+    #workspace-search .icon { width:19px; height:19px; }
+    #find { width:100%; border:0; background:none; padding:6px 0; letter-spacing:-.005em; outline:none; color:var(--ink); }
+    #find::placeholder { color:#9b94a7; }
+    #workspace-search:focus-within { color:var(--ink); }
+    .top-actions { gap:8px; }
+    .top-actions .btn { padding:8px 12px; font-size:13px; }
+    .top-actions .icon,.attach .icon,#copy-session .icon { width:15px; height:15px; }
+    .menu { position:absolute; z-index:2; border:1px solid var(--line); background:white; border-radius:6px; padding:6px; box-shadow:var(--shadow); font-size:14px; width:min(360px,85vw); max-height:50dvh; overflow:auto; color:var(--body); }
+    .menu button,.menu p { display:block; width:100%; padding:11px; text-align:left; border-radius:4px; overflow-wrap:anywhere; line-height:1.45; }
+    .menu button:hover { background:var(--soft); }
+    #search-results { top:calc(100% + 10px); left:0; }
+    .chat-wrap { margin:auto; max-width:736px; padding:clamp(42px,9vh,108px) 24px 48px; }
+    .chat-wrap:has(#welcome[hidden]) { padding-top:28px; }
+    .welcome { text-align:center; }
+    #subhead { margin:12px 0 32px; font-size:14.5px; line-height:1.5; color:var(--body); }
+    .composer { background:var(--soft); border:1px solid #e7e1ef; border-radius:5px; padding:14px 14px 10px; }
+    .composer:focus-within { border-color:#b8acc8; }
+    .filechip { width:max-content; max-width:100%; gap:8px; margin-bottom:12px; padding:6px 10px; font-size:13px; letter-spacing:-.004em; color:var(--body); border:1px solid var(--line); background:white; border-radius:4px; }
+    .filechip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .filechip .icon { width:14px; height:14px; color:var(--muted); }
+    #chat-question { display:block; width:100%; margin:0; height:48px; resize:none; border:0; padding:0 3px; background:none; outline:none; font-size:15.5px; line-height:1.5; letter-spacing:-.008em; }
+    #chat-question::placeholder { color:#706879; }
+    .filechip:hover,.suggestions button:hover,.btn:hover { border-color:#bbb2c7; }
+    .composer-foot { gap:16px; padding-top:10px; }
+    .attach,.check-inline { gap:7px; cursor:pointer; color:var(--body); font-size:13px; min-height:32px; }
+    .attach:hover,.check-inline:hover { color:var(--ink); }
+    .tier-picks { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
+    .article-panel { border-top:1px solid #ece7f3; margin-top:16px; padding-top:16px; }
+    .article-view h3 { margin:0 0 8px; font-size:20px; }
+    .article-view h4 { margin:16px 0 6px; font-size:15px; }
+    .article-view p { line-height:1.7; }
+    .article-view sup { color:#5b4b8a; font-size:11px; }
+    .article-view ol { padding-left:20px; line-height:1.6; }
+    .article-form { display:grid; gap:10px; }
+    .article-form small { color:#746981; }
+    .article-instructions { font:inherit; font-size:14px; padding:8px 10px; border:1px solid #d9d2e6; border-radius:8px; }
+    a.btn { text-decoration:none; }
+    .considered > summary { cursor:pointer; margin-top:8px; }
+    .considered > summary strong { display:inline; }
+    .verify-mode { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; width:100%; font-size:13px; color:var(--body); }
+    .check-inline input { margin:0; cursor:pointer; }
+    #send-question { margin-left:auto; width:32px; height:32px; border-radius:4px; background:var(--ink); color:var(--paper); }
+    #send-question:hover,.btn.primary:hover { background:#38313f; }
+    .suggestions { justify-content:center; gap:10px; flex-wrap:wrap; margin-top:22px; }
+    .suggestions button,.btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:9px 12px; font-size:13px; line-height:17px; letter-spacing:-.006em; background:white; border:1px solid var(--line); border-radius:4px; box-shadow:0 1px 2px #18151c0d; }
+    .suggestions .icon { width:15px; height:15px; color:var(--body); }
+    #recent-answer { width:100%; display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:14px; align-items:center; text-align:left; margin-top:34px; padding:15px 18px; background:white; border:1px solid var(--line); border-radius:5px; font-size:14px; overflow-wrap:anywhere; }
+    #recent-answer:hover { border-color:#bbb2c7; }
+    #recent-answer small { display:block; margin-bottom:4px; color:var(--muted); }
+    #recent-answer .icon { color:var(--muted); }
+    #recent-question { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+    #welcome:not([hidden]) + #chat-log,
+    #welcome[hidden] ~ :is(.suggestions,#recent-answer) { display:none; }
+    .grid-4 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+    .metric { background:white; display:flex; flex-direction:column; justify-content:center; padding:14px; border:1px solid var(--line); border-radius:4px; color:var(--body); font-size:13px; }
+    .metric-value { color:var(--ink); font-size:21px; font-weight:500; letter-spacing:-.026em; }
+    .metric-note { font-size:12px; color:var(--muted); }
+    /* Workspace views */
+    .view:not(#view-chat) { max-width:1000px; margin:auto; padding:36px 28px 54px; }
+    #view-history { max-width:812px; }
+    .page-head { margin:0 0 24px; }
+    .side-label { color:var(--muted); font-weight:600; font-size:11px; letter-spacing:.1em; text-transform:uppercase; margin-bottom:10px; }
+    .intro { font-size:14px; line-height:1.5; margin-top:9px; color:var(--body); }
+    .panel,.graph-canvas,.claim { min-width:0; background:white; border:1px solid var(--line); border-radius:6px; padding:18px; }
+    .panel-sub,.policy-card p,.step small,.doc-card small { display:block; font-size:13.5px; line-height:1.55; color:var(--body); margin:5px 0 0; }
+    .pipeline-grid,.evidence-grid,.graph-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+    .btn.primary { background:var(--ink); color:white; border-color:transparent; }
+    .field-label { display:block; margin:17px 0 7px; font-size:13px; font-weight:500; }
+    select,input[type=text] { display:block; width:100%; padding:11px; font-size:14px; line-height:1.4; border:1px solid var(--line); border-radius:4px; background:white; }
+    .drop { display:grid; grid-template-columns:minmax(0,1fr); justify-items:center; gap:8px; text-align:center; padding:24px 14px; margin-top:18px; border-radius:5px; background:var(--paper); border:1px dashed #beb4ce; cursor:pointer; font-size:14px; }
+    .drop:hover,.drop:focus-within { border-color:var(--body); background:var(--soft); }
+    .drop span { color:var(--muted); font-size:12px; }
+    .drop input { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+    .drop:focus-within { outline:2px solid #766096; }
+    .drop-icon .icon { width:27px; height:27px; }
+    #file-count { overflow-wrap:anywhere; }
+    .upload-actions { margin-top:19px; flex-wrap:wrap; gap:12px; }
+    .status { font-size:13px; color:var(--body); white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; }
+    .status:not(:empty) { margin-top:14px; }
+    .status.error { color:var(--red); }
+    .status.ok { color:var(--green); }
+    .steps,.doc-list,.hit-list,.graph-legend,.evidence-grid,#kind-bars,#policy-routes { margin-top:18px; }
+    .step { display:flex; gap:12px; padding:14px 0; font-size:14px; }
+    .step+.step,.doc-card+.doc-card,.hit-card+.hit-card,.policy-card+.policy-card,.entity-item+.entity-item,.side-card+.side-card { border-top:1px solid var(--soft); }
+    .step-no { background:var(--soft); width:32px; height:32px; flex:none; display:grid; place-items:center; border-radius:50%; }
+    .done .step-no,.policy-card.active .policy-tag { background:var(--green); color:white; }
+    .doc-card,.hit-card,.entity-item,.side-card,.policy-card { font-size:14px; line-height:1.55; padding:14px 0; overflow-wrap:anywhere; }
+    .doc-card:last-child,.hit-card:last-child { padding-bottom:0; }
+    .hit-card p,.passage p { font-size:14.5px; line-height:1.65; white-space:pre-wrap; color:var(--body); margin:12px 0 0; }
+    .badge,.policy-tag { display:inline-block; margin:5px 0 0 5px; background:var(--soft); border-radius:4px; padding:4px 7px; color:var(--body); font-size:11.5px; }
+    .policy-card { display:grid; grid-template-columns:150px minmax(0,1fr); gap:14px; align-items:center; }
+    .policy-tag { margin:0; justify-self:start; }
+    #metric-cards { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .grid-4 { margin-bottom:14px; }
+    .metric { gap:6px; }
+    .bar-row { display:grid; grid-template-columns:minmax(85px,20%) 1fr 55px; gap:14px; align-items:center; font-size:13px; margin:10px 0; }
+    .bar-track { background:var(--soft); height:7px; border-radius:4px; overflow:hidden; }
+    .bar-fill { height:100%; background:#796588; border-radius:4px; }
+    .table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; margin-top:12px; }
+    th,td { padding:12px 10px; border-bottom:1px solid var(--soft); }
+    th { color:var(--body); font-weight:500; background:var(--paper); }
+    #graph-cards[hidden] + .graph-layout { display:block; }
+    #graph-cards[hidden] + .graph-layout .panel { display:none; }
+    #graph-cards[hidden] + .graph-layout .graph-canvas { min-height:0; height:auto; }
+    .evidence-grid:has(#graph-results-panel[hidden]) { grid-template-columns:minmax(0,1fr); }
+    .hit-card:first-child { padding-top:0; }
+    .graph-layout { grid-template-columns:minmax(0,1fr) 245px; }
+    .graph-canvas:empty { display:none; }
+    .graph-canvas { min-height:430px; padding:0; }
+    .graph-canvas svg { width:100%; height:430px; }
+    .graph-node { stroke:white; stroke-width:2; }
+    .graph-edge { stroke:#aa99bf; opacity:.48; }
+    .graph-label { fill:var(--ink); font-size:13px; font-weight:600; }
+    .graph-canvas [data-entity] { cursor:pointer; }
+    .graph-canvas g:hover circle,.graph-canvas g.selected circle { stroke:var(--ink); }
+    .graph-canvas .selected text { text-decoration:underline; }
+    .graph-legend .entity-item { width:100%; padding:10px 6px; text-align:left; }
+    .graph-legend .entity-item:hover,.entity-item[aria-pressed=true] { background:#f1ebf8; }
+    #graph-cards { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    #rebuild-graph[hidden] { display:none; }
+    .graph-legend { max-height:420px; overflow:auto; }
+    .entity-item { display:flex; justify-content:space-between; gap:10px; font-size:12px; }
+    .entity-item span:last-child { color:var(--muted); }
+    .notice,.empty { border:1px dashed var(--line); padding:22px 16px; border-radius:5px; font-size:14px; line-height:1.6; text-align:center; color:var(--body); }
+    .notice { background:#fff9ef; color:#6b542c; border-color:#eadbbb; text-align:left; }
+    /* Conversation and saved answers */
+    .chat-log,.history-list { display:grid; gap:20px; }
+    .chat-log:not(:empty) { margin-bottom:36px; }
+    .user-bubble { justify-self:end; max-width:85%; background:var(--soft); padding:14px 18px; line-height:1.55; border-radius:12px 12px 2px 12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .assistant-block { display:flex; gap:13px; align-items:flex-start; scroll-margin-top:8px; }
+    .assistant-mark { font-size:22px; }
+    .answer-card { flex:1; min-width:0; font-size:15px; line-height:1.6; overflow-wrap:anywhere; }
+    summary { cursor:pointer; }
+    .history-entry>summary { display:grid; grid-template-columns:1fr auto; gap:6px 16px; }
+    .history-entry>summary:after { content:"+"; grid-column:2; grid-row:1; font-size:20px; }
+    .history-entry[open]>summary:after { content:"−"; }
+    .history-question { font-size:16px; line-height:1.45; font-weight:500; letter-spacing:-.012em; overflow-wrap:anywhere; }
+    .history-meta,.history-preview { font-size:13px; color:var(--muted); line-height:1.55; grid-column:1/-1; overflow-wrap:anywhere; }
+    .history-preview { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+    .history-entry[open] .history-preview { display:none; }
+    :is(.claim,.verdict,.sentence).supported { --accent:#00b868; --badge:#00834a; --tint:#e4fbef; }
+    :is(.claim,.verdict,.sentence).uncertain { --accent:#ff9900; --badge:#ffb515; --badge-text:#432200; --tint:#fff3d5; }
+    :is(.claim,.verdict,.sentence):is(.unsupported,.contradicted) { --accent:#ff3151; --badge:#da1638; --tint:#ffe9ed; }
+    .claim { margin-top:12px; padding:15px; line-height:1.55; overflow-wrap:anywhere; border-inline-start:4px solid var(--accent,var(--line)); }
+    .claim-top { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+    .verdict { display:inline-block; padding:4px 10px; border-radius:5px; font-size:12px; line-height:1.35; text-transform:uppercase; letter-spacing:.05em; font-weight:700; color:var(--badge-text,white); background:var(--badge,#625d70); }
+    .verification-status,.answer-meta { font-size:12px; color:#746981; }
+    .claim-text { margin:10px 0 12px; font-size:15px; }
+    .claim-meta { border-top:1px solid var(--soft); font-size:13.5px; color:var(--body); }
+    .citation-review { border-left:2px solid var(--soft); padding:4px 10px; margin:8px 0; overflow-wrap:anywhere; }
+    .citation-review q { display:block; font-style:italic; margin:4px 0; }
+    .claim-meta strong { display:block; margin:9px 0 2px; font-size:12.5px; font-weight:600; color:var(--ink); }
+    .passage summary { color:#644f83; padding:3px 0; }
+    .passage summary::marker { color:var(--accent,currentColor); }
+    .passage summary:hover { text-decoration:underline; text-underline-offset:3px; }
+    .passage p { background:var(--tint,var(--paper)); color:var(--ink); padding:16px; border-radius:4px; margin:6px 0; }
+    .answer-meta { margin-top:18px; line-height:1.7; overflow-wrap:anywhere; }
+    .model-credits { display:flex; flex-wrap:wrap; gap:4px 18px; margin:8px 0 12px; color:#625774; font-size:12px; overflow-wrap:anywhere; }
+    .model-credits b { margin-right:5px; color:var(--body); }
+    /* Sentence-level review, shared by Chat and History. */
+    .answer-widget { margin-top:16px; line-height:1.6; overflow-wrap:anywhere; }
+    .answer-card .answer-widget { margin-top:0; }
+    .answer-card { background:white; border:1px solid var(--line); border-radius:6px; padding:18px; }
+    .version-heading,.answer-actions,.version-links { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .version-heading strong { font-size:13px; font-weight:600; margin-right:auto; }
+    .version-heading .verdict { font-size:10.5px; }
+    .answer-prose { margin:14px 0; font-size:16px; line-height:1.95; }
+    .sentence { display:inline; cursor:pointer; font:inherit; color:inherit; text-align:inherit; background:var(--tint,var(--soft)); box-decoration-break:clone; -webkit-box-decoration-break:clone; border-radius:3px; box-shadow:0 1px var(--accent,var(--muted)); }
+    .sentence:hover,.sentence:focus-visible { box-shadow:0 2px var(--accent,var(--muted)); }
+    .cite { color:#584384; font-size:12px; font-weight:600; vertical-align:super; margin-left:3px; line-height:1; }
+    .cite:hover,.link-action:hover { text-decoration:underline; }
+    .answer-actions { margin:16px 0; }
+    .answer-actions .btn { padding:7px 11px; }
+    .answer-section { border-top:1px solid var(--soft); font-size:14px; }
+    .answer-section>summary { padding:10px 0; font-weight:500; }
+    .answer-section[open] { padding-bottom:10px; }
+    .answer-section .claim:focus { outline:2px solid var(--accent,var(--muted)); outline-offset:1px; }
+    .references .passage { margin:4px 0; }
+    .revision-note,.change small,.action-status { display:block; font-size:13px; color:var(--body); }
+    .action-status:not(:empty) { margin:0 0 12px; }
+    .version-links { margin-top:12px; font-size:12.5px; gap:8px 16px; }
+    .version-links a { margin-left:auto; }
+    .link-action { color:#594579; font-size:12.5px; }
+    .previous-version { background:var(--paper); padding:14px; border-radius:5px; margin-top:14px; }
+    .previous-version .version-heading { margin-top:12px; }
+    .change { padding:10px 0; border-top:1px solid var(--soft); }
+    .change del,.change ins { display:block; padding:6px 10px; border-radius:4px; margin:6px 0; }
+    .change del { background:#ffe9ed; color:#972035; }
+    .change ins { background:#e4fbef; color:#006a3a; text-decoration:none; }
+    @media(max-width:680px) {
+      .answer-card { padding:12px; }
+      .answer-prose { font-size:15px; }
+      .answer-actions .btn { padding:8px; }
+      .version-links a { margin-left:0; }
+    }
+    /* Session drawer */
+    .rightbar { color:var(--ink); width:min(465px,100vw); height:100dvh; max-width:100%; max-height:100%; margin:0 0 0 auto; padding:26px; border:0; background:white; }
+    .rightbar::backdrop { background:#20192836; }
+    body:has(dialog[open]) { overflow:hidden; }
+    .drawer-head { justify-content:space-between; margin-bottom:10px; }
+    .drawer-head h2 { flex:1; font:28px var(--serif); }
+    .drawer-head .icon-btn { margin-left:6px; }
+    .icon-btn { width:32px; height:32px; border-radius:5px; }
+    .side-section { margin-top:22px; }
+    .side-card { padding:10px 0; }
+    .side-card>span,.session { display:block; font-size:12.5px; color:var(--muted); line-height:1.65; }
+    .side-card b { display:block; font-weight:500; }
+    #copy-session { margin-top:12px; }
+    .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; background:var(--amber); }
+    .dot.on { background:var(--green); }
+    .toast { position:fixed; z-index:6; left:50%; bottom:22px; transform:translate(-50%,8px); width:max-content; max-width:90vw; color:white; background:var(--ink); border-radius:6px; padding:12px 18px; font-size:14px; box-shadow:var(--shadow); opacity:0; pointer-events:none; transition:.2s; }
+    .toast.show { opacity:1; transform:translate(-50%,0); }
+    @media(max-width:820px) {
+      :root { --rail:60px; --head:62px; }
+      .pipeline-grid,.graph-layout,.evidence-grid { grid-template-columns:minmax(0,1fr); }
+      .graph-legend { max-height:200px; }
+      .grid-4#metric-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
+    @media(max-width:680px),(max-height:450px) {
+      :root { --head:56px; }
+      .shell { display:block; padding-bottom:calc(62px + env(safe-area-inset-bottom)); }
+      .sidebar { position:fixed; top:auto; inset-inline:0; bottom:0; border:0; border-top:1px solid var(--line); height:auto; padding:4px 4px calc(4px + env(safe-area-inset-bottom)); }
+      .nav { width:100%; flex-direction:row; overflow-x:auto; padding:0; gap:2px; scrollbar-width:none; }
+      .nav button { flex:1 0 34px; height:46px; }
+      .nav button .icon { width:18px; height:18px; }
+      .nav button span,.nav button:is(:hover,:focus-visible) span { display:block; position:static; padding:0; background:none; color:inherit; font-size:10px; }
+      .nav button { min-width:max-content; padding-inline:3px; align-content:center; gap:3px; }
+      .brand { position:fixed; top:0; left:0; height:var(--head); width:50px; }
+      .brand .icon { width:26px; height:26px; }
+      .topbar { padding:0 14px 0 54px; gap:12px; }
+      .top-actions .btn { padding:0; width:34px; height:34px; }
+      .top-actions span { display:none; }
+      #find,#chat-question { font-size:16px; }
+      #workspace-search { gap:6px; }
+      #search-results { left:-38px; }
+      .chat-wrap,.view:not(#view-chat) { padding:30px 16px; }
+      h1 { font-size:clamp(26px,7.3vw,33px); }
+      #subhead { font-size:14px; margin-top:10px; }
+      .suggestions { gap:7px; margin-top:16px; }
+      .suggestions button { padding:8px; gap:5px; font-size:12px; }
+      .grid-4 { gap:8px; }
+      .metric { padding:12px; }
+      .composer-foot { gap:12px; }
+      .attach,.check-inline { font-size:12px; gap:5px; }
+      #recent-answer { margin-top:22px; font-size:13px; padding:12px; gap:9px; }
+      .policy-card { grid-template-columns:1fr; gap:7px; }
+      .graph-canvas,.graph-canvas svg { min-height:300px; height:300px; }
+      #graph-cards { grid-template-columns:1fr 1fr; }
+      .panel,.claim { padding:14px; }
+      .assistant-block { gap:6px; }
+      .assistant-mark { font-size:16px; }
+      .toast { bottom:80px; }
+    }
+      .library-tools {display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:12px 0}
+    .library-tools button:not(.btn),.paper button {color:#604381;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+    #papers {max-height:44dvh;overflow:auto}
+    .paper {border-top:1px solid var(--line);padding:12px 5px;overflow-wrap:anywhere}
+    .paper:has(:checked) {background:#f7f4fc}
+    .paper label {display:flex;align-items:start;gap:10px;cursor:pointer;font-weight:600}
+    .paper input {margin-top:4px;accent-color:#604381}
+    .paper small {display:block;color:var(--muted);margin:4px 0 6px 23px}
+    .paper button {margin-left:23px}
+    #chat-list,#paper-filter {width:100%;background:white;border:1px solid var(--line);border-radius:6px;padding:10px;margin:8px 0;font:inherit}
+    #preview {margin:auto;padding:24px;border:0;border-radius:12px;width:min(720px,94vw);color:var(--ink)}
+    #preview article {max-height:65dvh;overflow:auto;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+    #preview h2 {overflow-wrap:anywhere}
+    #preview::backdrop {background:#20192866}
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-star" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" stroke-width=".65"/><path d="M16 1Q18 14 31 16Q18 18 16 31Q14 18 1 16Q14 14 16 1" stroke="none" fill="currentColor"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 3h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1Zm11 0h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1V4q0-1 1-1ZM4 14h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1Zm11 0h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1v-5q0-1 1-1Z"/></symbol>
+      <symbol id="i-plot" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l4-5 4 2 6-7m-4 0h4v4"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 5v5h5m4-3v5l3 2"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8m-8 4h6"/></symbol>
+      <symbol id="i-pipeline" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M9 9v11m4-8 4 2.5-4 2.5z"/></symbol>
+      <symbol id="i-graph" viewBox="0 0 24 24"><path d="M9 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm-6 14a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM6 8v2q0 2 2 2h8q2 0 2-2V8m-6 4v4"/></symbol>
+      <symbol id="i-policy" viewBox="0 0 24 24"><path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-6 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></symbol>
+      <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 3H5q-2 0-2 2v14q0 2 2 2h14q2 0 2-2v-7M17 4l3 3M9 15l1-4L19 2l3 3-9 9z"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></symbol>
+      <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21 11 11 21a6 6 0 0 1-8-9L13 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 1 0-6l3-3a5 5 0 0 1 7 7l-2 2M14 11a4 4 0 0 1 0 6l-3 3a5 5 0 0 1-7-7l2-2"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M4 16v5h16v-5M12 16V3M6 9l6-6 6 6"/></symbol>
+      <symbol id="i-lines" viewBox="0 0 24 24"><path d="M3 5h18M3 11h13M3 17h9"/></symbol>
+      <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10M7 5l9 5"/></symbol>
+    </defs>
+  </svg>
+  <div class="shell">
+    <aside class="sidebar">
+      <button type="button" class="brand" id="home" aria-label="Return to greeting" title="AstroRAG home"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg></button>
+      <nav class="nav" aria-label="Main navigation">
+        <button class="active" aria-current="page" data-view="chat" aria-label="Chat"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Chat</span></button>
+        <button data-view="pipeline" aria-label="Document processing"><svg class="icon" aria-hidden="true"><use href="#i-pipeline"/></svg><span>Upload</span></button>
+        <button data-view="history" aria-label="Conversation history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span></button>
+        <button data-view="evidence" aria-label="Search evidence"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><span>Evidence</span></button>
+        <button data-view="metrics" aria-label="Document statistics"><svg class="icon" aria-hidden="true"><use href="#i-plot"/></svg><span>Stats</span></button>
+        <button data-view="graph" aria-label="Knowledge graph"><svg class="icon" aria-hidden="true"><use href="#i-graph"/></svg><span>Graph</span></button>
+        <button data-view="policy" aria-label="Retrieval strategy"><svg class="icon" aria-hidden="true"><use href="#i-policy"/></svg><span>Policy</span></button>
+      </nav>
+    </aside>
+
+    <main class="workspace">
+      <div class="sky" aria-hidden="true">
+        <svg class="cassiopeia" viewBox="0 0 240 180">
+          <polyline points="33,69 78,101 99,54 146,70 165,25"/>
+          <circle cx="33" cy="69" r="1.7"/><circle cx="78" cy="101" r="2.3"/>
+          <circle cx="99" cy="54" r="2"/><circle cx="146" cy="70" r="1.6"/><circle cx="165" cy="25" r="1.9"/>
+          <path d="M99 47q0 7 7 7-7 0-7 7 0-7-7-7 7 0 7-7"/>
+          <g opacity=".65">
+            <circle cx="15" cy="125" r="1.2"/><circle cx="50" cy="22" r="1"/>
+            <circle cx="136" cy="138" r="1.3"/><circle cx="199" cy="89" r="1"/>
+            <circle cx="68" cy="162" r=".9"/><circle cx="220" cy="51" r="1.2"/>
+          </g>
+        </svg>
+        <svg class="dipper" viewBox="0 0 240 180">
+          <polyline points="22,47 64,39 93,57 126,68 194,56 184,108 137,112 126,68"/>
+          <circle cx="22" cy="47" r="1.8"/><circle cx="64" cy="39" r="2.1"/>
+          <circle cx="93" cy="57" r="1.5"/><circle cx="126" cy="68" r="2"/>
+          <circle cx="194" cy="56" r="2.4"/><circle cx="184" cy="108" r="1.8"/><circle cx="137" cy="112" r="1.6"/>
+          <path d="M194 48q0 8 8 8-8 0-8 8 0-8-8-8 8 0 8-8"/>
+          <g opacity=".65">
+            <circle cx="20" cy="121" r="1"/><circle cx="88" cy="105" r="1.3"/>
+            <circle cx="150" cy="15" r="1"/><circle cx="124" cy="151" r="1.2"/>
+            <circle cx="224" cy="136" r="1"/><circle cx="54" cy="77" r=".9"/>
+          </g>
+        </svg>
+      </div>
+      <header class="topbar">
+        <form id="workspace-search" role="search">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="find" aria-label="Search workspace and evidence" placeholder="Search workspace…" enterkeyhint="search" autocomplete="off" maxlength="2000" required>
+          <div id="search-results" class="menu" hidden></div>
+        </form>
+        <div class="top-actions">
+          <button class="btn" id="open-snapshot" title="Document library" aria-label="Document library"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg><span>Library</span></button>
+          <button class="btn primary" id="new-session" title="New chat" aria-label="New chat"><svg class="icon" aria-hidden="true"><use href="#i-new"/></svg><span>New chat</span></button>
+        </div>
+      </header>
+
+      <section class="view active" id="view-chat" aria-label="Astronomy evidence assistant">
+        <div class="chat-wrap">
+          <div class="welcome" id="welcome">
+            <h1><span id="greeting">Welcome</span>, <em>Astronomer</em></h1>
+            <p id="subhead" aria-live="polite">Explore your astronomy sources</p>
+          </div>
+          <div class="chat-log" id="chat-log" aria-live="polite"></div>
+          <form class="composer" id="chat-form">
+            <button class="filechip" id="source-chip" type="button" title="Select documents"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><span id="source-label"></span></button>
+            <textarea id="chat-question" aria-label="Ask an astronomy question" maxlength="2000" placeholder="Ask an astronomy question…" required></textarea>
+            <div class="composer-foot">
+              <button type="button" class="attach" id="attach" title="Choose files to process"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg>Add files</button>
+              <span class="tier-picks" role="group" aria-label="Extra evidence sources">
+                <label class="check-inline" title="T1 · arXiv and OpenAlex research papers"><input class="tier-pick" type="checkbox" value="scholarly"> Scholarly</label>
+                <label class="check-inline" title="T2 · Wikipedia reference articles"><input class="tier-pick" type="checkbox" value="reference"> Reference</label>
+                <label class="check-inline" title="T3 · General web pages via local SearXNG (variable reliability)"><input class="tier-pick" type="checkbox" value="web"> Web</label>
+              </span>
+              <button type="submit" id="send-question" aria-label="Ask" title="Ask"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
+            </div>
+          </form>
+          <div class="suggestions" id="suggestions" hidden>
+            <button data-question="What are the main findings in this astronomy paper?"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Summarize a paper</button>
+            <button data-question="What value does the source report, and on which page?"><svg class="icon" aria-hidden="true"><use href="#i-lines"/></svg>Find a reported value</button>
+            <button data-question="How are the object and observing instrument related?"><svg class="icon" aria-hidden="true"><use href="#i-graph"/></svg>Explore a relationship</button>
+          </div>
+          <button id="recent-answer" data-go="history" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span><small>Last question</small><span id="recent-question"></span></span><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <section class="view" id="view-history">
+        <div class="page-head"><h1>Conversation history</h1><p class="intro">Open a draft to verify it or review the evidence and changes to a saved answer.</p></div>
+        <label>Conversation<select id="chat-list"></select></label><button class="btn" data-go="chat">Continue chat</button><div class="history-list" id="query-history-list"><div class="empty">Loading conversation history…</div></div>
+      </section>
+
+      <section class="view" id="view-pipeline">
+        <div class="page-head"><h1>Document processing</h1><p class="intro">Upload papers or images to add them to the library. New uploads become your selection.</p></div>
+        <div class="pipeline-grid">
+          <section class="panel"><h2>Add astronomy sources</h2><p class="panel-sub">PDF, DOCX, HTML, text, Markdown, PNG, JPG or WEBP</p>
+            <form id="upload-form"><label class="drop" for="files"><div class="drop-icon"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg></div><strong>Choose files</strong><span id="file-count">Select one or more astronomy sources</span><input id="files" name="files" type="file" required multiple accept=".pdf,.docx,.html,.htm,.txt,.md,.png,.jpg,.jpeg,.webp"></label>
+              <label class="field-label" for="source-tier">Source category</label><select id="source-tier" name="source_tier"><option value="t0_user">User document · T0</option><option value="t1_scholarly">Scholarly · T1</option><option value="t2_reference">Reference work · T2</option><option value="t3_web">General web · T3</option></select>
+              <label class="field-label" for="upload-question">Optional research question</label><input id="upload-question" type="text" maxlength="20000" placeholder="Save a question with this ingestion">
+              <div class="upload-actions"><button class="btn primary" id="upload-button" type="submit">Upload and process</button><button type="button" class="btn" data-go="chat" id="ask-files" hidden>Ask about these files</button></div><p class="status" id="upload-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+          <section class="panel"><h2>Processing stages</h2><div class="steps"><div class="step" id="step-upload"><span class="step-no">1</span><div><b>Receive and preserve</b><small>Validate file type and size; keep the original</small></div></div><div class="step" id="step-extract"><span class="step-no">2</span><div><b>Extract text</b><small>Read document pages and optional OCR text</small></div></div><div class="step" id="step-chunk"><span class="step-no">3</span><div><b>Chunk and index</b><small>Retain page provenance; build search indexes</small></div></div><div class="step" id="step-graph"><span class="step-no">4</span><div><b>Link graph evidence</b><small>Optional astronomy entities in configured Neo4j</small></div></div></div></section>
+        </div>
+        <div class="panel" id="document-panel" style="margin-top:14px" hidden><h2>Selected documents</h2><div class="doc-list" id="document-list"><div class="empty">No astronomy sources uploaded in this chat yet.</div></div></div>
+      </section>
+
+      <section class="view" id="view-metrics">
+        <div class="page-head"><h1>Document statistics</h1><p class="intro">Counts and chunking details calculated from selected documents.</p></div>
+        <div class="grid-4" id="metric-cards"></div>
+        <section class="panel"><h2>Chunks by type</h2><div id="kind-bars"></div></section>
+        <section class="panel" style="margin-top:13px"><h2>Document metrics</h2><div style="overflow:auto"><table class="table"><thead><tr><th>Document</th><th>Parser</th><th>Pages</th><th>Chunks</th><th>Trust label</th></tr></thead><tbody id="metrics-docs"></tbody></table></div></section>
+      </section>
+
+      <section class="view" id="view-graph">
+        <div class="page-head"><button type="button" class="btn" id="rebuild-graph" hidden style="float:right" title="Re-index the selected documents’ saved passages in Neo4j">Rebuild graph</button><h1>Knowledge graph</h1><p class="intro">Entities and evidence-linked co-occurrences extracted from the selected documents.</p></div>
+        <div class="grid-4" id="graph-cards" hidden></div>
+        <div class="graph-layout"><div class="graph-canvas" id="graph-canvas"><div class="empty" style="margin:18px">Loading knowledge graph…</div></div><section class="panel"><h2>Entities</h2><p class="panel-sub">Select a name to isolate its connections. Counts show distinct passages, including references.</p><div class="graph-legend" id="graph-legend"></div></section></div>
+        <p class="status" id="graph-status"></p>
+      </section>
+
+      <section class="view" id="view-evidence">
+        <div class="page-head"><h1>Search evidence</h1>
+          <p class="intro" id="evidence-intro">Use the search bar above to find passages by object, identifier or measurement.</p>
+          <p class="status" id="evidence-status" role="status"></p>
+        </div>
+        <div class="evidence-grid" id="evidence-grid" hidden>
+          <section class="panel"><h2>Source passages</h2><div class="hit-list" id="evidence-results"></div></section>
+          <section class="panel" id="graph-results-panel" hidden><h2>Graph evidence</h2><div class="hit-list" id="graph-evidence-results"></div></section>
+        </div>
+      </section>
+
+      <section class="view" id="view-policy">
+        <div class="page-head"><h1>Retrieval strategy</h1><p class="intro">The router chooses how to search for evidence based on your question and the available services.</p></div>
+        <section class="panel"><h2>Available routes</h2><div id="policy-routes"></div></section>
+        <section class="panel" id="recent-route" style="margin-top:13px" hidden><h2>Most recent route</h2><div class="side-card"><span>Question</span><b id="policy-query">No query yet</b></div><div class="side-card"><span>Selected method</span><b id="policy-method">—</b></div><div class="side-card"><span>Reason</span><b id="policy-reason">Ask or search a question to see its actual routing decision.</b></div></section>
+      </section>
+    </main>
+
+    <dialog id="preview"><form method="dialog"><button class="btn" style="float:right">Close</button></form><h2></h2><article></article></dialog>
+    <dialog class="rightbar"  id="snapshot" aria-labelledby="snapshot-title">
+      <div class="drawer-head"><h2 id="snapshot-title">Document library</h2>
+        <button class="icon-btn" id="drawer-refresh" aria-label="Refresh snapshot" title="Refresh snapshot"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" id="close-snapshot" aria-label="Close document library"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+      <p class="session">Check papers to use together. Clear all for external sources only. Saved answers keep their original sources.</p>
+      <div class="library-tools"><button class="btn primary" id="add-paper">Upload files</button><button id="select-all">Select all</button><button id="clear-all">Clear all</button><b id="selected-count"></b></div>
+      <input type="search" id="paper-filter" placeholder="Find a paper…" aria-label="Filter library">
+      <div id="papers"></div>
+      <div class="library-tools"><label><input type="checkbox" id="removed"> Show removed papers</label><button class="btn" id="done">Done</button></div>
+      <p id="library-error" role="alert" class="status error"></p>
+      <button class="btn" id="copy-session"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Copy chat history link</button>
+      <div class="side-section"><div class="side-label">Selected papers</div><div class="side-card"><span>Words</span><b id="side-words">0</b></div><div class="side-card"><span>Documents</span><b id="side-documents">0</b></div><div class="side-card"><span>Pages / chunks</span><b id="side-pages-chunks">0 / 0</b></div></div>
+      <div class="side-section"><div class="side-label">Graph</div><div class="side-card"><span>Recognized astronomy entities</span><b id="side-entities">0</b></div><div class="side-card"><span>Evidence-linked relations</span><b id="side-relations">0</b></div></div>
+      <div class="side-section"><div class="side-label">Retrieval and models</div><div class="side-card"><span>Retrieval method</span><b id="side-route">Awaiting a question</b></div><div class="side-card"><span>Embedding backend</span><b id="side-embedding">Checking…</b></div><div class="side-card"><span>Configured generator / verifier</span><b id="side-models">Checking…</b></div><div class="side-card"><span>OCR</span><b id="side-ocr">Checking…</b></div></div>
+    </dialog>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const SESSION_KEY = "astronomy-rag-session-v2";
+    const makeId = () => crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
+    const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+    let sessionId = localStorage.getItem(SESSION_KEY) || makeId();
+    let capabilities = {};
+    let snapshot = {};
+    let graphData = {};
+    let lastRoute = null;
+    const names = {chat:"Chat",history:"Conversation history",pipeline:"Document processing",metrics:"Document statistics",graph:"Knowledge graph",evidence:"Search evidence",policy:"Retrieval strategy"};
+    const get = id => document.getElementById(id);
+    const api = async (url, options={}) => { const response = await fetch(url, options); const text = await response.text(); let data = {}; try { data = text ? JSON.parse(text) : {}; } catch { data = {detail: response.ok ? 'The server sent an unreadable reply.' : `Server error (${response.status}). See the terminal running the API for details.`}; } if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`); return data; };
+    const showToast = message => { const toast = get("toast"); toast.textContent = message; toast.classList.add("show"); setTimeout(() => toast.classList.remove("show"), 3600); };
+    let papers=[],selectedDocs=[],libraryReady=false,libraryRequest=0;
+    const scopeKey = () => sessionId + ":" + selectedDocs.join();
+    const sessionUrl = suffix => `/sessions/${encodeURIComponent(sessionId)}${suffix}` +
+      (/^\/(retrieve|graph|snapshot)\b/.test(suffix) ? (suffix.includes("?") ? "&" : "?")+"documents="+selectedDocs.join() : "");
+
+    function renderLibrary() {
+      const filter=get("paper-filter").value.trim().toLowerCase();
+      const removed=get("removed").checked;
+      get("select-all").disabled=get("clear-all").disabled=removed;
+      get("selected-count").textContent=selectedDocs.length+" selected";
+      const rows=papers.filter(p=>Boolean(p.archived)===removed && (p.filename+" "+p.original_name).toLowerCase().includes(filter));
+      get("papers").innerHTML=rows.map(p=>`<div class="paper" data-paper="${p.id}">
+        <label><input type="checkbox" ${selectedDocs.includes(p.id)?"checked":""} ${removed?"disabled":""}>${escapeHtml(p.filename)}</label>
+        <small>${escapeHtml(new Date(p.created_at).toLocaleString())} · ${p.page_count} pages · ${escapeHtml(p.source_tier)}</small>
+        <button data-op="preview">Preview</button>${removed?'<button data-op="restore">Restore</button>':'<button data-op="rename">Rename</button><button data-op="remove">Remove</button>'}
+        </div>`).join("") || '<p class="empty">No matching papers</p>';
+      renderOverview();
+    }
+    function choose(ids,initial=false) {
+      selectedDocs=papers.filter(p=>!p.archived && ids.includes(p.id)).map(p=>p.id);
+      localStorage.setItem("papers:"+sessionId,JSON.stringify(selectedDocs));
+      latestRetrieval++;
+      get("evidence-grid").hidden=true;
+      get("evidence-intro").hidden=false;
+      get("evidence-status").textContent="";
+      get("graph-results-panel").hidden=true;
+      get("evidence-results").replaceChildren();
+      get("graph-evidence-results").replaceChildren();
+      get("search-results").replaceChildren();
+      get("graph-canvas").replaceChildren();
+      get("graph-legend").replaceChildren();
+      get("graph-cards").hidden=true;
+      get("side-entities").textContent=get("side-relations").textContent="…";
+      graphData={}; graphFocus=null; snapshot={};
+      const scroll=get("papers").scrollTop;
+      renderLibrary();
+      get("papers").scrollTop=scroll;
+      if(!selectedDocs.length) get("graph-status").textContent="Choose papers from the library to explore their connections.";
+      if (!initial) {
+        refreshSnapshot();
+        if(get("snapshot").open || get("view-graph").classList.contains("active")) refreshGraph();
+      }
+    }
+    async function loadLibrary(initial=false,uploaded=null) {
+      const request=++libraryRequest;
+      try {
+        const data=await api("/library");
+        if(request!==libraryRequest) return;
+        papers=data.documents;
+        const current=data.chats.find(c=>c.id===sessionId);
+        const chats=current?data.chats:[{id:sessionId,title:"New chat"},...data.chats];
+        get("chat-list").replaceChildren(...chats.map(c=>new Option(
+          (c.created_at?new Date(c.created_at).toLocaleString()+" · ":"")+c.title,c.id,false,c.id===sessionId)));
+        const saved=JSON.parse(localStorage.getItem("papers:"+sessionId) || "null");
+        const ids=uploaded ?? (initial || !libraryReady ? saved ?? current?.document_ids ??
+          papers.filter(p=>p.session_id===sessionId).map(p=>p.id) : selectedDocs);
+        libraryReady=true;
+        get("library-error").textContent="";
+        if(initial || uploaded || ids.join()!==selectedDocs.join() || ids.some(id=>!papers.some(p=>p.id===id && !p.archived))) choose(ids,initial);
+        else renderLibrary();
+      } catch(error) {
+        get("library-error").textContent=error.message;
+        showToast("Could not refresh library. "+error.message);
+      }
+    }
+    get("chat-list").onchange=e=>{
+      if(busyAnswers.size || get("send-question").disabled || get("upload-button").disabled) {
+        e.target.value=sessionId; return showToast("Please wait for the active request.");
+      }
+      setSession(e.target.value);
+    };
+    get("paper-filter").oninput=renderLibrary;
+    get("removed").onchange=renderLibrary;
+    get("select-all").onclick=()=>choose(papers.map(p=>p.id));
+    get("clear-all").onclick=()=>choose([]);
+    get("papers").onchange=e=>{
+      const id=e.target.closest(".paper").dataset.paper;
+      choose(e.target.checked?[...selectedDocs,id]:selectedDocs.filter(d=>d!==id));
+      get("papers").querySelector('[data-paper="'+id+'"] input')?.focus({preventScroll:true});
+    };
+    get("papers").onclick=async e=>{
+      const op=e.target.dataset.op;
+      if(!op) return;
+      const id=e.target.closest(".paper").dataset.paper;
+      const paper=papers.find(p=>p.id===id);
+      const url="/library/"+id;
+      try {
+        if(op==="preview") {
+          const data=await api(url+"/preview");
+          get("preview").querySelector("h2").textContent=paper.filename;
+          get("preview").querySelector("article").textContent=data.passages.map(c=>"Page "+c.page+"\n"+c.text).join("\n\n");
+          get("preview").showModal();
+          get("preview").querySelector("article").scrollTop=0;
+          return;
+        }
+        const edit=op==="rename"?{name:prompt("Display name",paper.filename)?.trim()}:{archived:op==="remove"};
+        if(op==="rename" && !edit.name) return;
+        if(op==="remove" && !confirm("Remove "+paper.filename+" from the library? You can restore it later. Saved answers are preserved.")) return;
+        await api(url,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(edit)});
+        await loadLibrary();
+        if(op==="rename") choose(selectedDocs);
+      } catch(error) {get("library-error").textContent=error.message;}
+    };
+    get("done").onclick=()=>get("snapshot").close();
+    get("source-chip").onclick=()=>get("open-snapshot").click();
+    get("add-paper").onclick=()=>{get("snapshot").close();activate("pipeline");};
+
+    function activate(view, useLoadedData=false) {
+      if (view === "chat") get("welcome").hidden = get("chat-log").childElementCount > 0;
+      document.querySelectorAll(".view").forEach(el => el.classList.toggle("active", el.id === `view-${view}`));
+      document.querySelectorAll("[data-view]").forEach(button => {
+        button.classList.toggle("active",button.dataset.view === view);
+        if (button.dataset.view === view) button.setAttribute("aria-current","page");
+        else button.removeAttribute("aria-current");
+      });
+      if (view !== "evidence") get("find").value = "";
+      window.scrollTo(0,0);
+      document.title = (names[view] || "Chat") + " · AstroRAG";
+      get("find").placeholder = view === "evidence" ? "Search passages…" : "Search workspace…";
+      if (view === "evidence" && !get("evidence-intro").hidden) get("find").focus();
+      if (view === "history" && !useLoadedData) refreshHistory();
+      if (view === "pipeline" && !useLoadedData) refreshSnapshot();
+      if (view === "metrics") refreshSnapshot();
+      if (view === "graph") refreshGraph();
+      if (view === "policy") refreshPolicy();
+    }
+    function setSession(id, remember=true) {
+      sessionId = id;
+      libraryReady=false; selectedDocs=[]; latestRetrieval++;
+      if (remember) {
+        localStorage.setItem(SESSION_KEY, id);
+        if (location.search) history.replaceState(null, "", location.pathname);
+      }
+      get("paper-filter").value="";
+      get("removed").checked=false;
+      get("chat-log").replaceChildren();
+      get("welcome").hidden = false;
+      get("document-list").replaceChildren();
+      snapshot = {}; savedAnswers = []; graphData = {};
+      get("graph-cards").hidden = true;
+      get("graph-canvas").textContent = "";
+      get("graph-legend").replaceChildren();
+      get("graph-status").textContent = "";
+      get("document-panel").hidden = true;
+      get("query-history-list").replaceChildren();
+      get("side-entities").textContent = get("side-relations").textContent = "Checking…";
+      renderOverview();
+      get("chat-form").reset();
+      get("papers").replaceChildren();
+      get("chat-list").replaceChildren();
+      get("ask-files").hidden = true;
+      resizeQuestion();
+      get("upload-form").reset();
+      get("file-count").textContent = "Select one or more astronomy sources";
+      get("upload-status").textContent = "";
+      document.querySelectorAll(".step").forEach(el => el.classList.remove("done"));
+      get("evidence-grid").hidden = true;
+      get("evidence-intro").hidden = false;
+      get("graph-results-panel").hidden = true;
+      get("evidence-status").textContent = "";
+      get("find").value = "";
+      get("search-results").replaceChildren();
+      for (const id of ["evidence-results","graph-evidence-results"]) {
+        get(id).innerHTML = '<div class="empty">Search results will appear here.</div>';
+      }
+      lastRoute = null;
+      renderLastRoute();
+      loadLibrary(true).finally(()=>{if(sessionId===id) refreshAll(false);});
+    }
+    async function refreshAll(includeGraph=true) {
+      await Promise.allSettled([refreshCapabilities(), refreshSnapshot(), refreshHistory(), includeGraph && refreshGraph()]);
+    }
+    async function refreshCapabilities() {
+      try {
+        capabilities = await api("/capabilities");
+        get("side-embedding").textContent = capabilities.embedding_backend === "local" ? "AstroBERT · local" : capabilities.embedding_backend === "api" ? "Hosted embeddings" : "BM25 only";
+        const backup = (capabilities.verification_backups || []).join(", ");
+        const primary = capabilities.verification_model || "verifier missing";
+        const missingKey = primary.startsWith("gemini-") && !capabilities.gemini_configured;
+        get("side-models").textContent = capabilities.generation_enabled
+          ? `${capabilities.generation_model} / ${primary}${missingKey ? " (key missing)" : ""}${backup ? " · Backup " + backup : ""}`
+          : "Not configured";
+        get("side-ocr").innerHTML = `<span class="dot ${capabilities.tesseract_available ? "on" : ""}"></span>${capabilities.tesseract_available ? "Tesseract ready" : "Tesseract unavailable"}`;
+      } catch (error) { get("side-models").textContent = "Status unavailable"; }
+    }
+    async function refreshSnapshot() {
+      try {
+        const session = scopeKey();
+        const data = await api(sessionUrl("/snapshot"));
+        if (session !== scopeKey()) return;
+        snapshot = data;
+        get("side-words").textContent = Number(snapshot.word_count || 0).toLocaleString();
+        get("side-documents").textContent = Number(snapshot.document_count || 0).toLocaleString();
+        get("side-pages-chunks").textContent = `${snapshot.page_count || 0} / ${snapshot.chunk_count || 0}`;
+        renderMetrics(); renderDocuments(); renderOverview();
+      } catch (error) { showToast(`Could not load document statistics: ${error.message}`); }
+    }
+    let graphLoading = null, graphFocus = null;
+    async function refreshGraph(rebuild=false) {
+      const session = scopeKey();
+      if (graphLoading === session) return;
+      graphLoading = session;
+      if (get("graph-cards").hidden) get("graph-canvas").replaceChildren();
+      const button=get("rebuild-graph");
+      button.disabled=true;
+      get("graph-status").textContent = rebuild ? "Rebuilding from saved passages…" : "Loading graph…";
+      try {
+        const data = rebuild
+          ? await api(sessionUrl("/graph/rebuild"), {method:"POST"})
+          : await api(sessionUrl("/graph"), {signal:AbortSignal.timeout(20000)});
+        if (session !== scopeKey()) return;
+        graphData = data;
+        button.hidden = !data.enabled || !selectedDocs.length;
+        if (rebuild) showToast("Graph rebuilt from saved passages.");
+        get("graph-status").textContent = !selectedDocs.length ? "Choose papers from the library to explore their connections." : data.local ? "Neo4j unavailable. Showing a local graph built from selected passages." : "";
+        get("side-entities").textContent = data.enabled ? Number(data.entity_count || 0).toLocaleString() : "Not connected";
+        get("side-relations").textContent = data.enabled ? Number(data.relationship_count || 0).toLocaleString() : "Not connected";
+        renderGraph();
+      } catch (error) {
+        if (session !== scopeKey()) return;
+        get("side-entities").textContent = get("side-relations").textContent = "Unavailable";
+        get("graph-status").textContent = error.name === "TimeoutError" ? "The graph request timed out." : error.message;
+        get("graph-cards").hidden = true;
+        get("graph-canvas").innerHTML = '<div class="empty">Graph unavailable. <button class="btn" id="retry-graph">Retry</button></div>';
+        get("retry-graph").onclick = () => refreshGraph();
+        get("graph-legend").replaceChildren();
+      } finally {
+        if (graphLoading === session) {
+          graphLoading = null;
+          button.disabled=false;
+        }
+      }
+    }
+    async function refreshPolicy() {
+      try {
+        const policy = await api("/routing/policy");
+        get("policy-routes").innerHTML = policy.routes.map(route => `<div class="policy-card ${lastRoute?.method === route.method ? "active" : ""}"><span class="policy-tag">${escapeHtml(route.method)}</span><div><p>${escapeHtml(route.when)} ${escapeHtml(route.action)}</p></div></div>`).join("") + `<p class="panel-sub" style="margin-top:12px">${escapeHtml(policy.learning)}</p>`;
+        renderLastRoute();
+      } catch (error) { get("policy-routes").innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`; }
+    }
+    function renderLastRoute() {
+      get("side-route").textContent = lastRoute?.method || "Awaiting a question";
+      get("recent-route").hidden = !lastRoute;
+      get("policy-query").textContent = lastRoute?.query || "No query yet";
+      get("policy-method").textContent = lastRoute?.method || "—";
+      get("policy-reason").textContent = lastRoute?.reason || "Ask or search a question to see its actual routing decision.";
+      document.querySelectorAll(".policy-card").forEach(card => card.classList.toggle("active", card.querySelector(".policy-tag")?.textContent === lastRoute?.method));
+    }
+    function renderMetrics() {
+      const data = snapshot || {};
+      const cards = [["Words",data.word_count || 0,"Counted in indexed chunks"],["Pages",data.page_count || 0,"Source page count"],["Chunks",data.chunk_count || 0,"Searchable passages"],["Embedded",data.embedded_chunk_count || 0,"Chunks with vectors"]];
+      get("metric-cards").innerHTML = cards.map(([label,value,note]) => `<div class="metric"><div class="metric-label">${label}</div><div class="metric-value">${Number(value).toLocaleString()}</div><div class="metric-note">${note}</div></div>`).join("");
+      const kinds = data.chunk_kinds || {}; const total = Math.max(1,Object.values(kinds).reduce((a,b)=>a+b,0));
+      get("kind-bars").innerHTML = Object.keys(kinds).length ? Object.entries(kinds).map(([kind,count]) => `<div class="bar-row"><span>${escapeHtml(kind)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.max(2,100*count/total)}%"></div></div><span>${count}</span></div>`).join("") : '<div class="empty">No chunks are indexed yet.</div>';
+      get("metrics-docs").innerHTML = (data.documents || []).length ? data.documents.map(doc => `<tr><td>${escapeHtml(doc.filename)}</td><td>${escapeHtml(doc.parser)}</td><td>${doc.page_count}</td><td>${doc.chunk_count}</td><td>${escapeHtml(doc.source_tier)}</td></tr>`).join("") : '<tr><td colspan="5">No documents in this session.</td></tr>';
+    }
+    function renderDocuments() {
+      const docs = snapshot.documents || [];
+      get("document-panel").hidden = !docs.length;
+      get("document-list").innerHTML = docs.length ? docs.map(doc => `<article class="doc-card"><b>${escapeHtml(doc.filename)}</b><small>${escapeHtml(doc.parser)} · ${countLabel(doc.page_count,"page")} · ${countLabel(doc.chunk_count,"chunk")} · ${escapeHtml(doc.source_tier)}</small></article>`).join("") : '<div class="empty">No astronomy sources uploaded in this chat yet.</div>';
+    }
+    function focusEntity(id) {
+      const selected = id === graphFocus ? null : id;
+      graphFocus = selected;
+      const connections = (graphData.relationships || []).filter(r=>r.source===selected || r.target===selected);
+      const visible = new Set([selected,...connections.flatMap(r=>[r.source,r.target])]);
+      for (const edge of get("graph-canvas").querySelectorAll(".graph-edge")) {
+        const active = edge.dataset.source===selected || edge.dataset.target===selected;
+        edge.style.opacity = selected ? (active ? "1" : "0") : "";
+      }
+      for (const node of get("graph-canvas").querySelectorAll("[data-entity]")) {
+        node.style.opacity = !selected || visible.has(node.dataset.entity) ? "1" : ".2";
+        node.classList.toggle("selected",node.dataset.entity===selected);
+      }
+      for (const button of get("graph-legend").querySelectorAll("[data-entity]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.entity===selected));
+      }
+      get("graph-status").textContent = selected
+        ? `${selected} · ${countLabel(connections.length,"connection")}. Select it again to show all connections.`
+        : `Showing ${graphData.entities.length} entities and ${graphData.relationships.length} evidence-linked relationships. Co-occurrence means the entities appear in the same passage.`;
+    }
+    get("view-graph").addEventListener("click", event=>{
+      const element = event.target.closest("[data-entity]");
+      if (element) focusEntity(element.dataset.entity);
+    });
+    get("rebuild-graph").onclick = () => refreshGraph(true);
+    function renderGraph() {
+      const data = graphData || {};
+      get("graph-cards").innerHTML = [["Entities",data.entity_count || 0],["Relations",data.relationship_count || 0],["Graph store",data.local ? "Local passages" : data.enabled ? "Connected" : "Optional"]].map(([label,value]) => `<div class="metric"><div class="metric-label">${label}</div><div class="metric-value" style="font-size:19px">${typeof value === "number" ? value.toLocaleString() : escapeHtml(value)}</div></div>`).join("");
+      const entities = data.entities || []; const relationships = data.relationships || [];
+      get("graph-cards").hidden = !data.enabled || !entities.length;
+      get("graph-legend").innerHTML = entities.length ? entities.map(entity => `<button class="entity-item" data-entity="${escapeHtml(entity.id)}" aria-pressed="false"><span>${escapeHtml(entity.name)}</span><span>${countLabel(entity.mentions,"passage")}</span></button>`).join("") : '<div class="empty">No graph entities to show.</div>';
+      if (!data.enabled) { get("graph-canvas").innerHTML = '<div class="notice" style="margin:18px"><b>Neo4j is not connected.</b><br>This graph view uses real knowledge graph data. Configure NEO4J_URI, NEO4J_USER, and NEO4J_PASSWORD, restart the API, then select Rebuild graph. Document search is still available.</div>'; return; }
+      if (!selectedDocs.length) { get("graph-canvas").replaceChildren(); return; }
+      if (!entities.length) { get("graph-canvas").innerHTML = '<div class="empty" style="margin:18px">No recognized astronomy entities yet. Upload a source mentioning names such as NGC 123, Gaia DR3, Chandra, or JWST.</div>'; return; }
+      const width=760,height=460,cx=width/2,cy=height/2,rx=entities.length<4?115:267,ry=entities.length<4?100:177;
+      const points=new Map(entities.map((item,i)=>{
+        const a=(2*Math.PI*i/entities.length)-(Math.PI/2);
+        return [item.id,{x:cx+rx*Math.cos(a),y:cy+ry*Math.sin(a),dx:Math.cos(a),dy:Math.sin(a)}];
+      }));
+      const colors=["#65527e","#368068","#9a78a3","#c27248","#286774","#a4526a","#554965"];
+      const colorFor=name=>{let h=0;for(const c of name)h=(h*31+c.charCodeAt(0))|0;return colors[Math.abs(h)%colors.length]};
+      const edges=relationships.filter(e=>points.has(e.source)&&points.has(e.target)).map(edge=>{
+        const a=points.get(edge.source),b=points.get(edge.target);
+        const weight=Math.min(4,0.85+Math.log2(edge.evidence_count||1));
+        return `<line class="graph-edge" data-source="${escapeHtml(edge.source)}" data-target="${escapeHtml(edge.target)}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${weight}"><title>${escapeHtml(edge.source)} · ${escapeHtml(edge.target)} · ${countLabel(edge.evidence_count,"passage")}</title></line>`;
+      }).join("");
+      const nodes=entities.map(entity=>{
+        const p=points.get(entity.id),r=Math.min(19,8+Math.sqrt(entity.mentions||1)*2);
+        const anchor=Math.abs(p.dx)<.28?"middle":p.dx>0?"start":"end";
+        const length=anchor==="middle"?24:Math.floor((cx-Math.abs(p.x-cx)-r-10)/7.5);
+        const name=entity.name.length>length ? entity.name.slice(0,length-1)+"…" : entity.name;
+        return `<g data-entity="${escapeHtml(entity.id)}"><title>${escapeHtml(entity.name)} · ${countLabel(entity.mentions,"passage")}</title><circle class="graph-node" cx="${p.x}" cy="${p.y}" r="${r}" fill="${colorFor(entity.name)}"/><text class="graph-label" text-anchor="${anchor}" x="${p.x+p.dx*(r+8)}" y="${p.y+p.dy*(r+12)+4}">${escapeHtml(name)}</text></g>`;
+      }).join("");
+      get("graph-canvas").innerHTML=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Astronomy entity graph">${edges}${nodes}</svg>`;
+      focusEntity(null);
+    }
+    function renderEvidence(ids, sources, number=null) {
+      return ids.map(id => {
+        const source = sources[id] || {};
+        const chunk = source.chunk_order ?? Number(id.split(":").pop());
+        const tierNames = {t0_user:"T0 user", t1_scholarly:"T1 scholarly", t2_reference:"T2 reference", t3_web:"T3 web"};
+        const tier = tierNames[source.source_tier] || "";
+        const label = source.filename
+          ? `${source.filename} · Page ${source.page} · Chunk ${chunk}`
+          : [source.title || id, source.source].filter(Boolean).join(" · ");
+        const link = /^https?:\/\//.test(source.url || "")
+          ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">Open source ↗</a>`
+          : "";
+        const path = source.document_id && !source.text && Number.isInteger(chunk)
+          ? sessionUrl(`/documents/${encodeURIComponent(source.document_id)}/chunks/${chunk}`)
+          : "";
+        return `<details class="passage" data-path="${escapeHtml(path)}">
+          <summary>${number ? `[${number}] ` : ""}${tier ? `<span class="badge">${escapeHtml(tier)}</span> ` : ""}${escapeHtml(label)}</summary>
+          <p>${escapeHtml(source.text || (path ? "Loading passage…" : "Passage unavailable in this record."))}</p>
+          ${link}
+        </details>`;
+      }).join("") || "None";
+    }
+    // Older audits store the original chunk ID without a passage snapshot.
+    document.addEventListener("toggle", async event => {
+      const details = event.target;
+      if (!details.open || !details.matches("details.passage") || !details.dataset.path) return;
+      const path = details.dataset.path;
+      delete details.dataset.path;
+      const target = details.querySelector("p");
+      try {
+        target.textContent = (await api(path)).text;
+      } catch (error) {
+        target.textContent = error.message;
+        details.dataset.path = path;
+      }
+    }, true);
+    function renderHits(hits,container) {
+      container.innerHTML=hits.length?hits.map(hit=>`<article class="hit-card"><b>${escapeHtml(hit.filename)}</b><span class="badge">${escapeHtml(hit.source_tier)}</span><span class="badge">Page ${hit.page}</span><span class="badge">Chunk ${hit.chunk_order}</span><p>${escapeHtml(hit.text)}</p></article>`).join(""):'<div class="empty">No matching passages. Upload a source or adjust the query.</div>';
+    }
+    const citationLabels = {
+      kept:"Citations confirmed", repaired:"Citations updated", added:"Citation added",
+      removed:"No citation retained", missing:"No confirmed citation", unchecked:"Citation checks unavailable"
+    };
+    function citationReview(segment, sources) {
+      const checks = segment.citation_checks || [];
+      const action = segment.citation_action || "unchecked";
+      const rows = checks.map(check=>{
+        const used = segment.citations.includes(check.source_id);
+        const label = check.original ? "Attached" : "Retrieved";
+        const status = {supports:"Supports", partial:"Partial", irrelevant:"Irrelevant",
+          contradicts:"Contradicts", unverified:"Unverified"}[check.status];
+        return `<div class="citation-review">
+          <b>${label} · ${status}${used ? " · In answer" : ""}</b>
+          ${renderEvidence([check.source_id],sources)}
+          ${check.quote ? `<q>${escapeHtml(check.quote)}</q>` : ""}
+          ${escapeHtml(check.reason || "")}
+        </div>`;
+      }).join("");
+      return `<strong>${citationLabels[action]}</strong>${rows}`;
+    }
+    function reviewSummary(item) {
+      if (item.stage === "draft") return "";
+      const segments = item.segments;
+      const repaired = segments.filter(s=>["added","repaired"].includes(s.citation_action)).length;
+      const missing = segments.filter(s=>["missing","removed"].includes(s.citation_action)).length;
+      const notes = [];
+      if (item.decomposition_model) notes.push(countLabel(segments.length,"individual claim"));
+      if (repaired) notes.push("Citations updated for " + countLabel(repaired,"claim"));
+      if (missing) notes.push(countLabel(missing,"claim") + " without a confirmed citation");
+      return notes.length ? `<p class="revision-note">${notes.join(" · ")} · See verification details</p>` : "";
+    }
+    function renderClaims(segments, sources) {
+      return segments.map(segment => {
+        const attempts = segment.verification_attempts || [];
+        const legacySelfCheck = segment.verification_notes?.startsWith("[Not independent:");
+        let status = legacySelfCheck ? "Same model · original verdict" : "";
+        if (segment.independent_verification === false) status = "Independent check unavailable";
+        if (segment.independent_verification === true) {
+          status = `Independent · ${segment.verification_model}`;
+        }
+        if (segment.origin_id) status += " · Draft sentence " + segment.origin_id.slice(1);
+        if (segment.overstated) status += " · Overstated conclusion";
+        if (attempts.length > 1) status += ` · ${attempts.length} attempts`;
+        const failures = attempts.filter(a=>a.outcome==="provider_error" && a.model);
+        if (failures.length) status += " · Failed " + failures.map(a=>a.model).join(", ");
+        if (segment.depends_on?.length) status += " · Depends on " + segment.depends_on.join(", ").toUpperCase();
+        const verdict = escapeHtml(segment.verdict);
+        return `<article class="claim ${verdict}">
+          <div class="claim-top">${segment.id ? `<strong>${escapeHtml(segment.id.toUpperCase())}</strong>` : ""}<span class="verdict ${verdict}">${verdict}</span>
+            <span class="verification-status">${escapeHtml(status)}</span>
+          </div>
+          <p class="claim-text">${escapeHtml(segment.text)}</p>
+          <div class="claim-meta">
+            ${segment.citation_checks?.length || segment.citation_action === "missing" ?
+              citationReview(segment, sources) :
+              `<strong>Answer sources · Citation checks unavailable</strong>${renderEvidence(segment.citations, sources)}`}
+            <strong>Verifier evidence</strong> ${renderEvidence(segment.verification_citations, sources)}
+            ${considered(segment, sources)}
+            <strong>Verifier note</strong> ${escapeHtml(segment.verification_notes || "No note supplied")}
+          </div>
+        </article>`;
+      }).join("");
+    }
+    function considered(segment, sources) {
+      const ids = segment.evidence_considered || [];
+      if (!ids.length) return "";
+      const groups = {};
+      for (const id of ids) {
+        const prefix = id.split(":")[0];
+        const guessed = {web:"t3_web", wiki:"t2_reference", arxiv:"t1_scholarly", openalex:"t1_scholarly"}[prefix];
+        const tier = (sources[id] || {}).source_tier || guessed || "unknown";
+        (groups[tier] = groups[tier] || []).push(id);
+      }
+      const names = {t0_user:"documents", t1_scholarly:"scholarly", t2_reference:"reference", t3_web:"web", unknown:"unavailable sources"};
+      const counts = Object.entries(groups).map(([tier, list]) => `${list.length} from ${names[tier] || tier}`).join(", ");
+      return `<details class="considered"><summary><strong>Evidence the checker read</strong> · ${escapeHtml(counts)}</summary>
+        ${Object.entries(groups).map(([tier, list]) => `<p class="answer-meta">${escapeHtml(names[tier] || tier)}</p>${renderEvidence(list, sources)}`).join("")}
+      </details>`;
+    }
+    function articleHtml(article, jobId) {
+      // Render the article from structured data (never from raw Markdown HTML).
+      const sections = [];
+      for (const s of article.sentences) {
+        if (!sections.length || sections[sections.length-1].heading !== s.heading) sections.push({heading:s.heading, items:[]});
+        sections[sections.length-1].items.push(s);
+      }
+      const body = sections.map(sec => `${sec.heading ? `<h4>${escapeHtml(sec.heading)}</h4>` : ""}<p>${sec.items.map(s =>
+        `${escapeHtml(s.text)}${s.references.map(n=>`<sup>[${n}]</sup>`).join("")}`).join(" ")}</p>`).join("");
+      const refs = article.references.map(r => `<li>${escapeHtml(r.label)}${/^https?:\/\//.test(r.url||"") ? ` <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">↗</a>` : ""}</li>`).join("");
+      const st = article.stats;
+      const removed = article.removed_sentences.length ? `<details><summary>${article.removed_sentences.length} sentence(s) removed by the faithfulness check</summary>${article.removed_sentences.map(r=>`<p class="answer-meta"><del>${escapeHtml(r.text)}</del> — ${escapeHtml(r.reason)}</p>`).join("")}</details>` : "";
+      return `<div class="article-view">
+        <p class="answer-meta">${escapeHtml(article.length_label || "Article")}</p>
+        <h3>${escapeHtml(article.title)}</h3>
+        ${article.summary ? `<p><em>${escapeHtml(article.summary)}</em></p>` : ""}
+        ${body}
+        <h4>References</h4><ol>${refs}</ol>
+        <p class="answer-meta">Built from ${st.claims_supported} of ${st.claims_checked} checked claims (supported only) · ${st.sentences_kept} sentences kept, ${st.sentences_removed} removed · writer ${escapeHtml(article.models.writer)}, checker ${escapeHtml(article.models.checker)}</p>
+        ${removed}
+        <div class="answer-actions">
+          ${[["pdf","PDF"],["docx","Word"],["md","Markdown"],["html","HTML"]].map(([fmt,label]) =>
+            `<a class="btn" href="${escapeHtml(sessionUrl(`/articles/${jobId}/download?format=${fmt}`))}" download>Download ${label}</a>`).join("")}
+          <button class="btn" data-article-copy>Copy Markdown</button>
+        </div>
+      </div>`;
+    }
+    async function writeArticle(card, id, button) {
+      let panel = card.querySelector(".article-panel");
+      if (!panel) {
+        panel = document.createElement("section");
+        panel.className = "article-panel";
+        card.append(panel);
+      }
+      const form = `<div class="article-form">
+        <strong>Write an article from verified claims</strong>
+        <div class="verify-mode" role="radiogroup" aria-label="Article length">
+          <label class="check-inline"><input type="radio" name="len-${id}" value="short"> Short <small>(this answer only · ~2 requests)</small></label>
+          <label class="check-inline"><input type="radio" name="len-${id}" value="standard" checked> Standard <small>(researches 2 more questions · ~10 requests)</small></label>
+          <label class="check-inline"><input type="radio" name="len-${id}" value="report"> Detailed report <small>(researches 5 more questions · ~25 requests, several minutes)</small></label>
+        </div>
+        <input class="article-instructions" maxlength="500" placeholder="Optional style: audience, tone (e.g. for high-school students, formal). Never adds facts.">
+        <div class="answer-actions"><button class="btn primary" data-article-start>Create article</button><button class="btn" data-article-cancel>Cancel</button></div>
+      </div>`;
+      panel.innerHTML = form;
+      panel.scrollIntoView({block:"nearest"});
+      panel.querySelector("[data-article-cancel]").onclick = () => panel.remove();
+      panel.querySelector("[data-article-start]").onclick = async () => {
+        const length = panel.querySelector(`input[name="len-${id}"]:checked`).value;
+        const instructions = panel.querySelector(".article-instructions").value.trim() || null;
+        button.disabled = true;
+        panel.innerHTML = '<p class="status" role="status">Starting…</p>';
+        try {
+          let job = await api(sessionUrl("/articles"), {method:"POST", headers:{"Content-Type":"application/json"},
+            body: JSON.stringify({answer_id:id, length, instructions})});
+          const statusUrl = sessionUrl(`/articles/${job.job_id}`);
+          while (!["completed","failed"].includes(job.status)) {
+            panel.innerHTML = `<p class="status" role="status">${escapeHtml(job.step || "Working")}…</p>`;
+            await new Promise(resolve => setTimeout(resolve, 3000));
+            job = await api(statusUrl);
+          }
+          if (job.status === "failed") throw new Error(job.error || "The article could not be written.");
+          panel.innerHTML = articleHtml(job.result, job.job_id);
+          panel.querySelector("[data-article-copy]").onclick = async () => {
+            try { await navigator.clipboard.writeText(job.result.markdown); showToast("Article Markdown copied."); }
+            catch { showToast("Clipboard unavailable."); }
+          };
+          panel.scrollIntoView({block:"start"});
+        } catch (error) {
+          panel.innerHTML = `<p class="status error">${escapeHtml(error.message)}</p>`;
+        } finally {
+          button.disabled = false;
+        }
+      };
+    }
+    const busyAnswers = new Set();
+    const stageNames = {draft:"Draft", verified:"Checked answer", corrected:"Corrected answer"};
+    const answerUrl = id => `?session=${encodeURIComponent(sessionId)}&amp;answer=${encodeURIComponent(id)}`;
+    const auditUrl = id => sessionUrl(`/audit/${encodeURIComponent(id)}`);
+    function badgesFor(item) {
+      if (item.stage === "draft") return "";
+      const totals = new Map();
+      for (const {verdict} of item.segments) totals.set(verdict,(totals.get(verdict)||0)+1);
+      return Array.from(totals,([verdict,n]) =>
+        `<span class="verdict ${escapeHtml(verdict)}">${n} ${escapeHtml(verdict)}</span>`).join("");
+    }
+    function sourceKeys(item) {
+      return [...new Set(item.segments.flatMap(s=>s.citations))];
+    }
+    function prose(item) {
+      const keys = sourceKeys(item);
+      if (!item.segments.length) return '<p class="notice">No claim could be retained with sufficient evidence. Review the previous version below.</p>';
+      return item.segments.map((s,index) => {
+        const text = escapeHtml(s.text);
+        const sentence = item.stage === "draft" ? text :
+          `<span role="button" tabindex="0" data-claim="${index}" class="sentence ${escapeHtml(s.verdict)}" title="${escapeHtml(s.verdict)} · Inspect claim" aria-label="Claim ${index+1}, ${escapeHtml(s.verdict)}. ${text}">${text}</span>`;
+        const cites = s.citations.map(id=>{
+          const number = keys.indexOf(id)+1;
+          return `<button class="cite" data-source="${number-1}" aria-label="Source ${number}">[${number}]</button>`;
+        }).join("");
+        return sentence+cites;
+      }).join(" ");
+    }
+    function copyText(item) {
+      const keys = sourceKeys(item);
+      const text = item.segments.map(s=>s.text+s.citations.map(id=>` [${keys.indexOf(id)+1}]`).join("")).join(" ");
+      const refs = keys.map((id,i)=>{
+        const s = item.sources[id] || {};
+        const label = s.filename ? `${s.filename}, page ${s.page}, chunk ${s.chunk_order ?? id.split(":").pop()}` : `${s.title || id} ${s.url||""}`;
+        return `[${i+1}] ${label}`;
+      });
+      return [text,refs.join("\n")].filter(Boolean).join("\n\n");
+    }
+    function renderVersion(item, live=true) {
+      const draft = item.stage === "draft";
+      const error = draft && item.verification_error;
+      const verifier = draft ? (error ? "Check failed" : "Not run yet") : item.verification_model || "Not recorded";
+      const sources = sourceKeys(item);
+      const canCorrect = item.stage === "verified" && item.segments.every(s=>s.id) &&
+        item.segments.some(s=>["unsupported","contradicted"].includes(s.verdict));
+      const links = item.versions.map(v=>`<button class="link-action" data-version="${v.audit_log_id}">View ${v.stage === "draft" ? "original draft" : "checked answer"}</button>`).join("");
+      const changes = item.changes.map(change=>`<div class="change">
+        <strong>${escapeHtml(change.id.toUpperCase())} · ${escapeHtml(change.action)}</strong>
+        ${change.action === "rechecked" ? `<p>${escapeHtml(change.before)}</p>` :
+          `<del>${escapeHtml(change.before)}</del>${change.after ? `<ins>${escapeHtml(change.after)}</ins>` : '<p>No supported replacement was kept.</p>'}`}
+        ${change.recheck ? `<small>${escapeHtml(change.recheck.verdict)} · ${escapeHtml(change.recheck.verification_notes)}</small>` : ""}
+      </div>`).join("");
+      const summary = item.changes.filter(c=>c.action !== "rechecked");
+      const actions = live ? `<div class="answer-actions">
+        ${draft ? (() => {
+          const name = `verify-mode-${makeId()}`;
+          const web = answerSources(item).includes("web");
+          const docs = item.document_ids?.length !== 0;
+          if (!docs) return `<div class="verify-mode"><label><input type="radio" name="${name}" value="same" checked> Same external sources</label> <label><input type="radio" name="${name}" value="web"> Web only</label></div>`;
+          return `<div class="verify-mode" role="radiogroup" aria-label="Verification method">
+            <span>Verification:</span>
+            <label class="check-inline" title="The verification model checks each claim against your uploaded documents only"><input type="radio" name="${name}" value="classic" ${web ? "" : "checked"}> Classic (documents)</label>
+            <label class="check-inline" title="The verification model checks each claim against a fresh web search only, ignoring your documents"><input type="radio" name="${name}" value="web"> Web only</label>
+            <label class="check-inline" title="The verification model gets both your documents and a fresh web search for every claim"><input type="radio" name="${name}" value="both" ${web ? "checked" : ""}> Documents + Web</label>
+          </div>`;
+        })() : ""}
+        ${draft ? `<button class="btn primary" data-action="verify">${error ? "Retry verification" : "Verify claims"}</button>` : ""}
+        ${canCorrect ? '<button class="btn primary" data-action="correct">Correct unsupported claims</button>' : ""}
+        ${!draft && item.segments.some(s=>s.verdict==="supported") ? '<button class="btn" data-action="article" title="Write a referenced article from this answer\'s supported claims only">Write article</button>' : ""}
+        ${item.segments.length ? '<button class="btn" data-action="copy">Copy</button>' : ""}
+        <button class="btn" data-action="regenerate">Regenerate</button>
+      </div><p role="status" class="status action-status${error ? " error" : ""}">${error ? escapeHtml(error) : ""}</p>` : "";
+      return `<div class="version-content">
+        <div class="version-heading"><strong>${stageNames[item.stage]}</strong>${badgesFor(item)}</div>
+        <div class="model-credits">
+          <span><b>Generated by</b>${escapeHtml(item.generation_model || "Not recorded")}</span>
+          <span><b>Verifier</b><span class="verifier-name">${escapeHtml(verifier)}</span></span>
+        </div>
+        <p class="answer-prose">${prose(item)}</p>
+        ${reviewSummary(item)}
+        ${changes ? `<p class="revision-note">${summary.filter(c=>c.after).length} replaced · ${summary.filter(c=>!c.after).length} removed · ${countLabel(item.changes.length-summary.length,"dependent claim")} rechecked</p>` : ""}
+        ${actions}
+        ${sources.length ? `<details class="answer-section references"><summary>Sources (${sources.length})</summary>${sources.map((id,index)=>renderEvidence([id],item.sources,index+1)).join("")}</details>`:""}
+        ${!draft && item.segments.length ? `<details class="answer-section verification"><summary>Verification details</summary><p class="revision-note">Draft by ${escapeHtml(item.generation_model)}${item.decomposition_model ? ` · Claims separated by ${escapeHtml(item.decomposition_model)}` : ""}${item.correction_model ? ` · Correction by ${escapeHtml(item.correction_model)}` : ""}</p>${renderClaims(item.segments,item.sources)}</details>`:""}
+        ${changes ? `<details class="answer-section"><summary>Compare versions</summary>${changes}</details>`:""}
+        <div class="version-links">${live ? links + `<a href="${answerUrl(item.audit_log_id)}">Saved answer link</a>` : ""}<a href="${auditUrl(item.audit_log_id)}" target="_blank" rel="noopener noreferrer">Open audit record ↗</a></div>
+        ${live && links ? '<div class="previous-version" hidden></div>':""}
+      </div>`;
+    }
+    function widget(item) {
+      const tiers = answerSources(item);
+      const checkTiers = item.verification_mode === "classic" ? []
+        : item.verification_mode === "custom" ? (item.verification_sources||[]) : tiers;
+      const checkedWith = item.stage === "draft" ? ""
+        : `Verification: ${!checkTiers.length ? "classic (uploaded documents only)"
+            : (item.verification_documents === false ? "" : "documents + ") + checkTiers.map(escapeHtml).join(", ") + (item.verification_documents === false ? " only" : "")}`;
+      const parts = [item.document_ids?.length ? "Papers: "+Object.values(item.document_names).map(escapeHtml).join(", ") : "", tiers.length ? `Extra sources: ${tiers.map(escapeHtml).join(", ")}` : "", checkedWith].filter(Boolean);
+      const used = parts.length ? `<p class="answer-meta">${parts.join(" · ")}</p>` : "";
+      const warned = (item.evidence_warnings||[]).map(w=>`<p class="status error">${escapeHtml(w)}</p>`).join("");
+      return `<section class="answer-widget" data-answer="${item.audit_log_id}">${used}${warned}${renderVersion(item)}</section>`;
+    }
+    function reveal(element) {
+      element.open = true;
+      element.focus({preventScroll:true});
+      element.scrollIntoView({block:"nearest"});
+    }
+    document.addEventListener("keydown",event=>{
+      if (event.target.matches("[data-claim]") && ["Enter"," "].includes(event.key)) {
+        event.preventDefault();
+        event.target.click();
+      }
+    });
+    document.addEventListener("click",async event=>{
+      const button = event.target.closest("button,[data-claim]");
+      const card = button?.closest(".answer-widget");
+      if (!card || button.closest(".article-panel")) return;  // article buttons use onclick
+      const view = button.closest(".version-content");
+      if (button.hasAttribute("data-source")) {
+        const refs = view.querySelector(".references");
+        refs.open = true;
+        reveal(refs.querySelectorAll(".passage")[Number(button.dataset.source)]);
+        return;
+      }
+      if (button.hasAttribute("data-claim")) {
+        const details = view.querySelector(".verification");
+        details.open = true;
+        const claim = details.querySelectorAll(".claim")[Number(button.dataset.claim)];
+        claim.tabIndex = -1;
+        claim.focus({preventScroll:true});
+        claim.scrollIntoView({block:"start"});
+        return;
+      }
+      const id = card.dataset.answer;
+      const item = savedAnswers.find(s=>s.audit_log_id===id);
+      const action = button.dataset.action;
+      if (action === "article") { await writeArticle(card, id, button); return; }
+      if (button.dataset.version) {
+        const target = card.querySelector(".previous-version");
+        if (target.dataset.id === button.dataset.version && !target.hidden) {
+          target.hidden = true;
+          return;
+        }
+        try {
+          const old = await api(auditUrl(button.dataset.version));
+          target.dataset.id = old.audit_log_id;
+          target.innerHTML = `<button class="link-action" data-close-version>Close previous version</button>${renderVersion({...old.details,audit_log_id:old.audit_log_id,versions:old.details.versions||[],changes:old.details.changes||[]},false)}`;
+          target.hidden = false;
+          target.scrollIntoView({block:"start"});
+        } catch (error) { showToast(error.message); }
+        return;
+      }
+      if (button.hasAttribute("data-close-version")) {
+        button.closest(".previous-version").hidden=true;
+        return;
+      }
+      if (!item || !action) return;
+      if (action==="copy") {
+        try { await navigator.clipboard.writeText(copyText(item)); showToast("Answer and citations copied."); }
+        catch { showToast("Clipboard unavailable. Select the answer to copy it."); }
+        return;
+      }
+      if (action==="regenerate") {
+        if (get("send-question").disabled) return;
+        activate("chat");
+        await generate(item.question,answerSources(item),item.document_ids ?? papers.filter(p=>p.session_id===sessionId).map(p=>p.id));
+        return;
+      }
+      if (busyAnswers.has(id)) return;
+      busyAnswers.add(id);
+      const copies = document.querySelectorAll(`[data-answer="${id}"]`);
+      copies.forEach(el=>el.querySelectorAll("[data-action]").forEach(b=>b.disabled=true));
+      function showProgress(message, failed=false) {
+        for (const el of document.querySelectorAll(`[data-answer="${id}"]`)) {
+          const progress = el.querySelector(".action-status");
+          progress.className = "status action-status" + (failed ? " error" : "");
+          progress.textContent = message;
+          if (action==="verify") {
+            el.querySelector(".verifier-name").textContent = failed ? "Check failed" : "Checking…";
+            if (failed) el.querySelector('[data-action="verify"]').textContent = "Retry verification";
+          }
+        }
+      }
+      showProgress(action==="verify" ? "Separating claims, checking evidence and reviewing citations…" : "Correcting flagged claims and rechecking dependencies…");
+      try {
+        const method = card.querySelector('.verify-mode input[type="radio"]:checked')?.value || "classic";
+        const verifyBody = method === "same" ? {mode:"same"} : method === "classic" ? {mode:"classic"}
+          : {mode:"custom",external_sources:["web"],include_documents:method === "both"};
+        const result = await api(sessionUrl(`/answers/${id}/${action}`),
+          action==="verify"
+            ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(verifyBody)}
+            : {method:"POST"});
+        savedAnswers = savedAnswers.map(s=>s.audit_log_id===id ? result : s);
+        const historyCard = card.closest(".history-entry");
+        for (const el of document.querySelectorAll(`[data-answer="${id}"]`)) {
+          el.dataset.answer = result.audit_log_id;
+          el.innerHTML = renderVersion(result);
+          const row = el.closest(".history-entry");
+          if (row) {
+            row.querySelector(".history-preview").innerHTML = badgesFor(result);
+            row.querySelector(".history-meta").textContent = historyLabel(result);
+          }
+        }
+        if (card.isConnected) (historyCard || card).scrollIntoView({block:"start"});
+        renderOverview();
+      } catch (error) {
+        if (action==="verify") item.verification_error = error.message;
+        showProgress(error.message, true);
+      } finally {
+        busyAnswers.delete(id);
+        document.querySelectorAll(`[data-answer="${id}"] [data-action]`).forEach(b=>b.disabled=false);
+      }
+    });
+    const historyLabel = item => `${new Date(item.created_at).toLocaleString()} · ${stageNames[item.stage]} · ${countLabel(item.segments.length,item.stage === "draft" ? "sentence" : "claim")}`;
+    async function refreshHistory() {
+      const list=get("query-history-list");
+      try {
+        const session = sessionId;
+        const data=await api(sessionUrl("/history"));
+        if (session !== sessionId) return;
+        savedAnswers = data.items;
+        const log=get("chat-log");
+        if(!log.childElementCount && !get("send-question").disabled && data.items.length) {
+          log.innerHTML=[...data.items].reverse().map(item=>`<div class="user-bubble">${escapeHtml(item.question)}</div><div class="assistant-block"><div class="assistant-mark">✦</div><div class="answer-card">${widget(item)}</div></div>`).join("");
+          get("welcome").hidden=true;
+        }
+        renderOverview();
+        const selected = session === linkedSession && linkedAnswer
+          ? data.items.findIndex(item=>item.audit_log_id === linkedAnswer || item.versions.some(v=>v.audit_log_id === linkedAnswer)) : -1;
+        list.innerHTML=data.items.length?data.items.map((item,index)=>{
+          return `<details class="panel history-entry" ${index===Math.max(0,selected)?"open":""}>
+            <summary><span class="history-question">${escapeHtml(item.question)}</span>
+            <span class="history-meta">${escapeHtml(historyLabel(item))}</span>
+            <span class="history-preview">${badgesFor(item)}</span></summary>
+            ${widget(item)}</details>`;
+        }).join(""):'<div class="empty">No answered queries in this chat yet.</div>';
+      } catch(error) {
+        list.innerHTML=`<div class="empty">Could not load conversation history: ${escapeHtml(error.message)}</div>`;
+      }
+    }
+    let latestRetrieval = 0;
+    async function retrieve(query, request = ++latestRetrieval) {
+      const session = sessionId;
+      const data=await api(sessionUrl(`/retrieve?q=${encodeURIComponent(query)}&limit=6`));
+      if (session !== sessionId || request !== latestRetrieval) return;
+      get("evidence-intro").hidden = true;
+      get("evidence-grid").hidden = false;
+      get("graph-results-panel").hidden = true;
+      get("evidence-status").className = "status";
+      lastRoute={query,method:data.retrieval_method,reason:data.route_reason};renderLastRoute();
+      get("evidence-status").textContent=`“${query}” · ${countLabel(data.hits.length,"passage")} · ${data.retrieval_method} · ${data.route_reason}`;
+      renderHits(data.hits,get("evidence-results"));
+      return data;
+    }
+    function chosenSources(){return [...document.querySelectorAll(".tier-pick:checked")].map(box=>box.value);}
+    function answerSources(item){
+      const list=[...(item.external_sources||[])];
+      if (item.include_scholarly && !list.includes("scholarly")) list.unshift("scholarly");
+      return list;
+    }
+    async function generate(question,externalSources,docIds=[...selectedDocs]) {
+      const log=get("chat-log");
+      const user=document.createElement("div");
+      user.className="user-bubble";
+      user.textContent=question;
+      const block=document.createElement("div");
+      block.className="assistant-block";
+      block.innerHTML='<div class="assistant-mark">✦</div><div class="answer-card" role="status">Drafting an answer from the evidence…</div>';
+      log.append(user,block);
+      get("welcome").hidden=true;
+      const button=get("send-question");
+      button.disabled=true;
+      const card=block.querySelector(".answer-card");
+      block.scrollIntoView({block:"center"});
+      try {
+        const data=await api(sessionUrl("/draft"),{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({question,document_ids:docIds,external_sources:externalSources})
+        });
+        lastRoute={query:question,method:data.retrieval_method,reason:data.route_reason};
+        renderLastRoute();
+        savedAnswers.unshift(data);
+        card.innerHTML=widget(data);
+        renderOverview();
+        await Promise.all([refreshHistory(),loadLibrary()]);
+      } catch(error) {
+        card.innerHTML=`<p class="status error">${escapeHtml(error.message)}</p><button class="btn">Retry draft</button>`;
+        card.querySelector("button").onclick=()=>{
+          if (button.disabled) return;
+          user.remove();
+          block.remove();
+          generate(question,externalSources,docIds);
+        };
+      } finally {button.disabled=false;}
+    }
+
+    // Dashboard and global navigation
+    let savedAnswers = [];
+    const hour = new Date().getHours();
+    get("greeting").textContent = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
+    function countLabel(n, label) { return `${Number(n).toLocaleString()} ${label}${n === 1 ? "" : "s"}`; }
+    function renderOverview() {
+      const docs = snapshot.documents || [];
+      get("source-label").textContent = (selectedDocs.length===1 ? papers.find(p=>p.id===selectedDocs[0])?.filename : selectedDocs.length ? selectedDocs.length+" papers selected" : "Choose papers") + " ▾";
+      get("subhead").textContent = docs.length
+        ? `${countLabel(snapshot.page_count,"page")} · ${countLabel(snapshot.chunk_count,"indexed passage")}`
+        : "Choose papers from the library or select an external source below.";
+      get("suggestions").hidden = !docs.length;
+      get("recent-answer").hidden = !savedAnswers.length;
+      get("recent-question").textContent = savedAnswers[0]?.question || "";
+    }
+
+    function hideMenus() { get("search-results").hidden = true; }
+    function menuButton(menu,label,action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", () => { hideMenus(); action(); });
+      menu.append(button);
+    }
+    document.addEventListener("click",event => {
+      if (!event.target.closest("#workspace-search")) hideMenus();
+      const button = event.target.closest("[data-go]");
+      if (button) {
+        activate(button.dataset.go);
+        if (button.id === "ask-files") { resizeQuestion(); questionBox.focus(); }
+      }
+    });
+    document.addEventListener("keydown",event => { if (event.key === "Escape") hideMenus(); });
+    get("open-snapshot").onclick = () => {
+      get("paper-filter").value="";
+      get("removed").checked=false;
+      renderLibrary();
+      get("snapshot").showModal();
+      if(libraryReady || get("library-error").textContent) loadLibrary();
+      if (graphData.enabled === undefined) refreshGraph();
+    };
+    get("drawer-refresh").onclick = async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      await loadLibrary();
+      await refreshAll();
+      button.disabled = false;
+    };
+    get("close-snapshot").onclick = () => get("snapshot").close();
+    get("snapshot").addEventListener("click",event => {
+      if (event.clientX < get("snapshot").getBoundingClientRect().left && event.target === get("snapshot")) get("snapshot").close();
+    });
+    get("copy-session").onclick = async () => {
+      const url = new URL(location.pathname, location.origin);
+      url.searchParams.set("session",sessionId);
+      try {
+        await navigator.clipboard.writeText(url.href);
+        get("snapshot").close();
+        showToast("Chat history link copied.");
+      } catch { window.prompt("Copy this chat history link",url.href); }
+    };
+
+    async function searchEvidence() {
+      const query = get("find").value.trim();
+      if (!query) return;
+      const session = sessionId;
+      hideMenus();
+      get("find").blur();
+      get("evidence-intro").hidden = true;
+      get("evidence-grid").hidden = true;
+      activate("evidence");
+      const status = get("evidence-status");
+      status.className = "status";
+      status.textContent = "Searching passages…";
+      const search = ++latestRetrieval;
+      try {
+        const result = await retrieve(query,search);
+        if (!result || capabilities.graph_enabled === false) return;
+        try {
+          const graph = await api(sessionUrl(`/graph/search?q=${encodeURIComponent(query)}&limit=6`), {signal:AbortSignal.timeout(10000)});
+          if (session !== sessionId || search !== latestRetrieval || !graph.hits.length) return;
+          if(graph.local) status.textContent+=" · Local graph (Neo4j unavailable)";
+          renderHits(graph.hits,get("graph-evidence-results"));
+          get("graph-results-panel").hidden = false;
+        } catch {
+          if (session === sessionId && search === latestRetrieval) status.textContent += " · Graph search unavailable";
+        }
+      } catch (error) {
+        if (session !== sessionId || search !== latestRetrieval) return;
+        status.className = "status error";
+        status.textContent = error.message;
+      }
+    }
+    function showMatches() {
+      hideMenus();
+      const menu = get("search-results");
+      const query = get("find").value.trim().toLowerCase();
+      if (!query) return;
+      menu.replaceChildren();
+      const matches = text => text.toLowerCase().includes(query);
+      for (const [key,label] of Object.entries(names)) {
+        if (matches(label)) menuButton(menu,label,() => activate(key));
+      }
+      function addMatches(items, label, view, selector) {
+        items.forEach((text,index) => {
+          if (!matches(text) || menu.childElementCount >= 6) return;
+          menuButton(menu,label + " · " + text, () => {
+            activate(view,true);
+            const match = document.querySelectorAll(selector)[index];
+            if (!match) return;
+            if (view === "history") match.open = true;
+            match.scrollIntoView({block:"start"});
+          });
+        });
+      }
+      addMatches(savedAnswers.map(a => a.question),"History","history",".history-entry");
+      addMatches((snapshot.documents || []).map(doc => doc.filename),"Document","pipeline",".doc-card");
+      menuButton(menu,"Search selected papers for “" + get("find").value.trim().slice(0,80) + "”",searchEvidence);
+      menu.hidden = false;
+    }
+    get("find").oninput = get("find").onfocus = showMatches;
+    get("workspace-search").onfocusout = event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) hideMenus();
+    };
+    get("workspace-search").onsubmit = event => { event.preventDefault(); searchEvidence(); };
+    get("attach").onclick = () => get("files").click();
+    const questionBox = get("chat-question");
+    function resizeQuestion() {
+      questionBox.style.height = "48px";
+      if (questionBox.scrollHeight > 50) questionBox.style.height = Math.min(192,questionBox.scrollHeight) + "px";
+    }
+    questionBox.oninput = resizeQuestion;
+    questionBox.onkeydown = event => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!get("send-question").disabled) get("chat-form").requestSubmit();
+      }
+    };
+    document.querySelectorAll("[data-question]").forEach(button => {
+      button.onclick = () => { questionBox.value = button.dataset.question; resizeQuestion(); questionBox.focus(); };
+    });
+
+    document.querySelectorAll("[data-view]").forEach(button => button.onclick = () => activate(button.dataset.view));
+    get("home").onclick = () => {
+      activate("chat");
+      get("welcome").hidden = false;
+      if (location.search && sessionId === linkedSession) {
+        history.replaceState(null, "", `?session=${sessionId}&view=home`);
+      }
+    };
+    get("new-session").onclick = () => {
+      if (busyAnswers.size || get("send-question").disabled || get("upload-button").disabled) {
+        showToast("Wait for the current request to finish before switching chats.");
+        return;
+      }
+      setSession(makeId());
+      activate("chat");
+      showToast("New chat. Choose papers from your library.");
+    };
+    get("files").addEventListener("change",event => {
+      const files = [...event.target.files];
+      get("ask-files").hidden = true;
+      get("file-count").textContent = files.length ? files.map(file => file.name).join(", ") : "Select one or more astronomy sources";
+      if (files.length && get("view-chat").classList.contains("active")) activate("pipeline");
+    });
+    get("upload-form").addEventListener("submit",async event=>{
+      event.preventDefault();const files=[...get("files").files];if(!files.length){get("upload-status").textContent="Choose at least one file first.";get("upload-status").className="status error";return}
+      const button=get("upload-button");button.disabled=true;get("upload-status").textContent="Uploading, extracting text, and indexing…";get("upload-status").className="status";
+      ["step-upload","step-extract","step-chunk","step-graph"].forEach(id=>get(id).classList.remove("done"));
+      const body=new FormData();const question=get("upload-question").value.trim();if(question)body.append("question",question);body.append("source_tier",get("source-tier").value);for(const file of files)body.append("files",file,file.name);
+      try{const data=await api(sessionUrl("/inputs"),{method:"POST",body});["step-upload","step-extract","step-chunk"].forEach(id=>get(id).classList.add("done"));if(capabilities.graph_enabled)get("step-graph").classList.add("done");
+        get("upload-status").textContent=data.documents.map(doc=>`${doc.filename}: ${countLabel(doc.chunk_count,"chunk")}, ${countLabel(doc.page_count,"page")} · ${doc.parser} · OCR ${doc.ocr_status}`).join("\n");get("upload-status").className="status ok";get("files").value="";get("file-count").textContent="Select one or more astronomy sources";graphData = {};
+        await loadLibrary(false,data.documents.map(doc=>doc.id));
+        get("ask-files").hidden = false;
+        if (question && question.length <= questionBox.maxLength && !questionBox.value.trim()) questionBox.value = question;
+        showToast("Sources indexed. You can now ask questions.");
+      }catch(error){get("upload-status").textContent=error.message;get("upload-status").className="status error";showToast(`Ingestion failed: ${error.message}`)}finally{button.disabled=false}
+    });
+    get("chat-form").addEventListener("submit",async event=>{
+      event.preventDefault();
+      const question = questionBox.value.trim();
+      if (!question) return;
+      if (!libraryReady) return showToast("Refresh the library before asking a question.");
+      if (!selectedDocs.length && !chosenSources().length) {
+        showToast("Choose papers in Library or tick Scholarly, Reference or Web to find evidence.");
+        return;
+      }
+      questionBox.value="";
+      resizeQuestion();
+      await generate(question,chosenSources());
+    });
+    const linkParams = new URLSearchParams(location.search);
+    const linkedSession = linkParams.get("session");
+    const linkedAnswer = linkParams.get("answer");
+    if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(linkedSession)) {
+      setSession(linkedSession, false);
+      if (linkParams.get("view") !== "home") activate("history",true);
+    } else {
+      setSession(sessionId);
+    }
+  </script>
+</body>
+</html>

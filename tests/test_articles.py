@@ -368,3 +368,45 @@ def test_report_plans_sub_questions_and_downloads_pdf_and_word(tmp_path, monkeyp
     assert paragraphs[0] == "LBV report" and "Conclusion" in paragraphs
     # Another session cannot read or download it.
     assert client.get(f"/sessions/{uuid4()}/articles/{job_id}").status_code == 404
+
+
+def test_article_job_can_be_cancelled_between_steps(tmp_path, monkeypatch) -> None:
+    import threading
+
+    settings = main.get_settings().model_copy(
+        update={
+            "data_dir": str(tmp_path),
+            "storage_backend": "sqlite",
+            "neo4j_uri": None,
+            "llm_model": "writer",
+            "verification_model": "checker",
+            "llm_api_base": "http://local.test",
+            "llm_api_key": "k",
+            "groq_api_key": "k",
+            "automation_api_key": None,
+        }
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    started, release = threading.Event(), threading.Event()
+
+    def slow_research(job, request, session, questions):
+        started.set()
+        release.wait(5)
+        articles._update(job, step="Verifying question 2/3")  # next safe point
+        raise AssertionError("should have stopped before this")
+
+    monkeypatch.setattr(articles, "_plan", lambda job, request, count: ["Q1", "Q2", "Q3"])
+    monkeypatch.setattr(articles, "_research", slow_research)
+    client = TestClient(app)
+    job_id = client.post("/articles", json={"topic": "Stars", "external_sources": ["web"]}).json()[
+        "job_id"
+    ]
+    assert started.wait(5)
+    assert client.post(f"/articles/{job_id}/cancel").json()["status"] == "cancelling"
+    release.set()
+    for _ in range(100):
+        job = client.get(f"/articles/{job_id}").json()
+        if job["status"] in {"cancelled", "failed", "completed"}:
+            break
+        time.sleep(0.05)
+    assert job["status"] == "cancelled", job

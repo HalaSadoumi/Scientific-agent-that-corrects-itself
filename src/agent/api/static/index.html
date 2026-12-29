@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f9f6fd">
+  <meta name="theme-color" content="#04050d">
   <title>AstroVerify · Scientific RAG</title>
   <style>
     :root {
@@ -332,8 +332,424 @@
     #preview h2 {overflow-wrap:anywhere}
     #preview::backdrop {background:#20192866}
   </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style id="cosmos-theme">
+    /* ===== COSMOS THEME — deep space, glass, nebula light ===== */
+    :root {
+      color-scheme:dark;
+      --void:#04050d; --deep:#080b1f; --glass:rgba(16,20,46,.58); --glass-2:rgba(24,30,66,.66);
+      --paper:#060818; --soft:rgba(120,140,255,.08); --ink:#f4f6ff; --body:#d3d8f3; --muted:#a3abd0;
+      --line:rgba(140,160,255,.16); --glow:rgba(94,231,255,.35);
+      --cyan:#5ee7ff; --violet:#a78bfa; --pink:#f472b6; --gold:#fcd34d;
+      --aurora:linear-gradient(115deg,#5ee7ff 0%,#a78bfa 45%,#f472b6 100%);
+      --green:#34d399; --red:#fb7185; --amber:#fbbf24;
+      --serif:"Space Grotesk","Segoe UI",sans-serif;
+      --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+      --shadow:0 20px 50px -20px rgba(0,0,0,.8),0 0 0 1px var(--line);
+    }
+    /* The sky lives on <html>: a body background would paint over the starfield. */
+    html { scrollbar-color:#3b4170 #070918;
+      background:radial-gradient(1200px 700px at 85% -10%,rgba(167,139,250,.16),transparent 60%),
+                 radial-gradient(900px 600px at -10% 110%,rgba(94,231,255,.10),transparent 60%),
+                 var(--void) fixed; }
+    body {
+      background:transparent;
+      color:var(--ink); font-family:"Space Grotesk","Segoe UI",Inter,sans-serif; letter-spacing:.005em;
+    }
+    /* Drifting nebula light + live starfield behind everything */
+    body::before {
+      content:""; position:fixed; inset:-20%; z-index:-3; pointer-events:none;
+      background:
+        radial-gradient(35% 30% at 20% 30%,rgba(124,58,237,.22),transparent 70%),
+        radial-gradient(30% 28% at 80% 20%,rgba(14,165,233,.18),transparent 70%),
+        radial-gradient(28% 26% at 65% 85%,rgba(236,72,153,.14),transparent 70%);
+      filter:blur(30px); animation:nebula 60s ease-in-out infinite alternate;
+    }
+    @keyframes nebula { 0%{transform:translate3d(0,0,0) rotate(0)} 100%{transform:translate3d(-4%,3%,0) rotate(8deg)} }
+    #starfield { position:fixed; inset:0; z-index:-2; pointer-events:none; }
+    .sky { color:#9fb4ff; opacity:.55; filter:drop-shadow(0 0 6px rgba(150,180,255,.6)); }
+    .sky polyline { stroke-dasharray:4 5; animation:dash 30s linear infinite; }
+    @keyframes dash { to { stroke-dashoffset:-180; } }
+    ::selection { background:rgba(167,139,250,.45); color:white; }
+    :focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
+    a { color:var(--cyan); }
+    input { accent-color:var(--violet); }
+
+    /* Typography */
+    h1 { font:600 40px/1.1 var(--serif); letter-spacing:-.02em; }
+    h1 em { font-style:normal; background:var(--aurora); -webkit-background-clip:text; background-clip:text; color:transparent;
+      background-size:200% auto; animation:shimmer 8s linear infinite; }
+    @keyframes shimmer { to { background-position:200% center; } }
+    h2 { font-weight:600; letter-spacing:-.01em; }
+    .side-label,.verdict,.badge,.policy-tag,.cite,.model-credits,.verification-status,.metric-note,.cp-time { font-family:var(--mono); }
+
+    /* Frame: sidebar + top bar as glass */
+    .sidebar { background:rgba(6,8,22,.72); backdrop-filter:blur(18px); border-right:1px solid var(--line); }
+    .brand { color:var(--cyan); filter:drop-shadow(0 0 10px rgba(94,231,255,.7)); }
+    .brand .icon { animation:spin-slow 40s linear infinite; }
+    @keyframes spin-slow { to { transform:rotate(360deg); } }
+    .nav button { color:var(--muted); }
+    .nav button:is(:hover,.active),.icon-btn:hover { background:rgba(94,231,255,.10); color:var(--ink); }
+    .nav .active { box-shadow:inset 0 0 0 1px rgba(94,231,255,.35),0 0 18px -4px rgba(94,231,255,.6); color:var(--cyan); }
+    .nav .active::before { content:""; position:absolute; left:-14px; top:10px; bottom:10px; width:3px; border-radius:3px; background:var(--aurora); box-shadow:0 0 12px var(--cyan); }
+    .nav button span { background:var(--glass-2); border:1px solid var(--line); backdrop-filter:blur(10px); }
+    .topbar { background:rgba(6,8,22,.62); backdrop-filter:blur(18px); border-bottom:1px solid var(--line); }
+    #find { color:var(--ink); } #find::placeholder { color:var(--muted); }
+    /* Activity beam: visible whenever the app is talking to the server */
+    .topbar::after { content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; opacity:0;
+      background:linear-gradient(90deg,transparent,var(--cyan),var(--violet),var(--pink),transparent); background-size:50% 100%;
+      background-repeat:no-repeat; transition:opacity .3s; }
+    body[data-busy] .topbar::after { opacity:1; animation:beam 1.4s linear infinite; }
+    @keyframes beam { from { background-position:-50% 0; } to { background-position:150% 0; } }
+
+    /* Glass surfaces */
+    .menu,.panel,.graph-canvas,.claim,.answer-card,.metric,#recent-answer,.rightbar,#preview {
+      background:var(--glass); border:1px solid var(--line); backdrop-filter:blur(16px); color:var(--body);
+      box-shadow:0 18px 40px -24px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.04);
+    }
+    .panel,.answer-card,.metric,.graph-canvas { border-radius:16px; }
+    .claim { border-radius:12px; }
+    .rightbar { background:rgba(8,11,30,.92); }
+    .rightbar::backdrop,#preview::backdrop { background:rgba(2,3,10,.65); backdrop-filter:blur(3px); }
+    .menu button:hover { background:rgba(94,231,255,.08); }
+    .panel h2,.drawer-head h2,.page-head h1 { color:var(--ink); }
+    .page-head h1 { font-size:34px; }
+    .intro,.panel-sub { color:var(--body); }
+    .metric { gap:8px; }
+    .metric-value { font-size:26px; background:var(--aurora); -webkit-background-clip:text; background-clip:text; color:transparent; }
+
+    /* Buttons & inputs */
+    .suggestions button,.btn,.filechip {
+      background:rgba(255,255,255,.04); border:1px solid var(--line); color:var(--ink); border-radius:999px; box-shadow:none;
+      transition:transform .15s,border-color .2s,box-shadow .2s,background .2s;
+    }
+    .btn,.suggestions button { padding:9px 15px; }
+    .suggestions button:hover,.btn:hover,.filechip:hover { border-color:rgba(94,231,255,.55); box-shadow:0 0 18px -6px var(--glow); transform:translateY(-1px); }
+    .btn.primary,#send-question {
+      background:var(--aurora); color:#0a0820; border:0; font-weight:600; background-size:160% 100%;
+      box-shadow:0 8px 24px -10px rgba(167,139,250,.9);
+    }
+    .btn.primary:hover,#send-question:hover { background:var(--aurora); background-position:100% 0; filter:brightness(1.1); }
+    #send-question { width:40px; height:40px; border-radius:50%; }
+    a.btn { color:var(--ink); }
+    select,input[type=text],input[type=search]#paper-filter,#chat-list,.article-instructions {
+      background:rgba(5,7,20,.6); border:1px solid var(--line); color:var(--ink); border-radius:10px;
+    }
+    select option { background:#0b0f29; color:var(--ink); }
+    .drop { background:rgba(94,231,255,.03); border:1px dashed rgba(94,231,255,.35); border-radius:14px; }
+    .drop:hover,.drop:focus-within { background:rgba(94,231,255,.07); border-color:var(--cyan); }
+    .drop-icon { color:var(--cyan); filter:drop-shadow(0 0 8px var(--glow)); }
+
+    /* Welcome hero */
+    .chat-wrap { max-width:800px; }
+    .welcome { position:relative; }
+    .hero-orbit { position:relative; width:132px; height:132px; margin:0 auto 26px; }
+    .hero-orbit .planet { position:absolute; inset:38px; border-radius:50%;
+      background:radial-gradient(circle at 32% 30%,#c4b5fd 0%,#7c3aed 38%,#1e1b4b 75%);
+      box-shadow:0 0 40px rgba(167,139,250,.55),inset -10px -12px 24px rgba(0,0,0,.55); }
+    .hero-orbit .ring { position:absolute; inset:0; border-radius:50%; border:1px solid rgba(94,231,255,.35); animation:spin-slow 14s linear infinite; }
+    .hero-orbit .ring.r2 { inset:14px; border-color:rgba(244,114,182,.35); animation-duration:9s; animation-direction:reverse; }
+    .hero-orbit .ring i { position:absolute; top:-4px; left:50%; width:8px; height:8px; margin-left:-4px; border-radius:50%;
+      background:var(--cyan); box-shadow:0 0 12px var(--cyan),0 0 24px var(--cyan); }
+    .hero-orbit .ring.r2 i { background:var(--pink); box-shadow:0 0 12px var(--pink); }
+    #subhead { color:var(--body); font-size:15px; }
+    .composer {
+      background:linear-gradient(rgba(10,13,34,.93),rgba(10,13,34,.93)) padding-box,var(--aurora) border-box;
+      border:1px solid transparent; border-radius:20px; padding:16px 16px 12px; backdrop-filter:blur(18px);
+      box-shadow:0 24px 60px -30px rgba(124,58,237,.8),0 0 0 6px rgba(94,231,255,.03);
+    }
+    .composer:focus-within { box-shadow:0 24px 60px -24px rgba(124,58,237,.95),0 0 0 6px rgba(94,231,255,.08); }
+    #chat-question { color:var(--ink); } #chat-question::placeholder { color:var(--muted); }
+    .attach,.check-inline { color:var(--body); }
+    .attach:hover,.check-inline:hover { color:var(--cyan); }
+    #recent-answer { border-radius:14px; }
+    #recent-answer:hover { border-color:rgba(94,231,255,.45); }
+
+    /* Conversation */
+    .user-bubble {
+      background:linear-gradient(135deg,rgba(94,231,255,.16),rgba(167,139,250,.20)); border:1px solid rgba(167,139,250,.28);
+      color:var(--ink); border-radius:18px 18px 4px 18px; box-shadow:0 10px 30px -18px rgba(94,231,255,.7);
+      animation:rise .4s ease-out both;
+    }
+    .assistant-block { animation:rise .45s ease-out both; }
+    @keyframes rise { from { opacity:0; transform:translateY(10px); } }
+    .assistant-mark { color:var(--cyan); filter:drop-shadow(0 0 10px var(--cyan)); animation:pulse-glow 3s ease-in-out infinite; }
+    @keyframes pulse-glow { 50% { filter:drop-shadow(0 0 18px var(--violet)); color:var(--violet); } }
+    .answer-card { padding:22px; }
+    .version-heading strong { color:var(--ink); font-family:var(--mono); text-transform:uppercase; letter-spacing:.14em; font-size:11px; }
+    .model-credits { color:var(--muted); } .model-credits b { color:var(--body); }
+    .answer-prose { color:var(--ink); }
+    .sentence { background:var(--tint,rgba(120,140,255,.06)); color:var(--text,var(--ink)); box-shadow:0 2px 0 var(--accent,var(--muted)); border-radius:4px; }
+    .sentence:hover,.sentence:focus-visible { box-shadow:0 3px 0 var(--accent,var(--muted)),0 0 18px -6px var(--accent,transparent); }
+    .cite { color:var(--cyan); }
+    .answer-section { border-top:1px solid var(--line); }
+    .answer-section>summary { color:var(--ink); }
+    .claim-meta { border-top:1px solid var(--line); color:var(--body); }
+    .claim-meta strong,.claim-text { color:var(--ink); }
+    .passage summary { color:#9fb4ff; }
+    .passage p { color:var(--ink); border:1px solid var(--line); }
+    .citation-review { border-left-color:var(--line); }
+    .previous-version { background:rgba(4,6,18,.55); border:1px solid var(--line); }
+    .change { border-top-color:var(--line); }
+    .change del { background:rgba(251,113,133,.12); color:#fda4af; }
+    .change ins { background:rgba(52,211,153,.12); color:#6ee7b7; }
+    .link-action { color:var(--cyan); }
+    .badge,.policy-tag { background:rgba(94,231,255,.10); color:#a5f3fc; border:1px solid rgba(94,231,255,.22); }
+    /* Verdicts glow in the dark */
+    :is(.claim,.verdict,.sentence).supported { --accent:#4ade80; --badge:linear-gradient(135deg,#22c55e,#86efac); --badge-text:#022c22; --tint:rgba(74,222,128,.22); --text:#bbf7d0; }
+    :is(.claim,.verdict,.sentence).uncertain { --accent:#fcd34d; --badge:linear-gradient(135deg,#f59e0b,#fde68a); --badge-text:#3b1f00; --tint:rgba(252,211,77,.22); --text:#fef3c7; }
+    :is(.claim,.verdict,.sentence):is(.unsupported,.contradicted) { --accent:#ff6b81; --badge:linear-gradient(135deg,#f43f5e,#fda4af); --badge-text:#3b0010; --tint:rgba(255,107,129,.24); --text:#ffe4e8; }
+    .verdict { background:var(--badge,#3b4170); box-shadow:0 0 16px -4px var(--accent,transparent); border-radius:999px; }
+    .claim { border-inline-start:4px solid var(--accent,var(--line)); background:linear-gradient(90deg,var(--tint,transparent),transparent 55%),var(--glass); }
+    .claim .claim-text { color:var(--text,var(--ink)); font-weight:500; }
+    /* Stats, graph, tables, history */
+    .bar-track { background:rgba(255,255,255,.06); } .bar-fill { background:var(--aurora); box-shadow:0 0 12px var(--glow); }
+    th { background:rgba(255,255,255,.03); color:var(--body); } th,td { border-bottom-color:var(--line); }
+    .step-no { background:rgba(94,231,255,.10); color:var(--cyan); border:1px solid rgba(94,231,255,.3); }
+    .done .step-no,.policy-card.active .policy-tag { background:var(--aurora); color:#0a0820; border:0; box-shadow:0 0 14px var(--glow); }
+    .step+.step,.doc-card+.doc-card,.hit-card+.hit-card,.policy-card+.policy-card,.entity-item+.entity-item,.side-card+.side-card { border-top-color:var(--line); }
+    .graph-node { stroke:#060818; } .graph-edge { stroke:#7dd3fc; opacity:.35; } .graph-label { fill:var(--ink); }
+    .graph-legend .entity-item:hover,.entity-item[aria-pressed=true] { background:rgba(94,231,255,.08); }
+    .history-entry { background:var(--glass); border:1px solid var(--line); border-radius:14px; padding:14px 16px; backdrop-filter:blur(14px); }
+    .history-question { color:var(--ink); }
+    .notice { background:rgba(251,191,36,.08); color:#fde68a; border-color:rgba(251,191,36,.3); }
+    .empty { border-color:var(--line); color:var(--muted); }
+    .paper { border-top-color:var(--line); } .paper:has(:checked) { background:rgba(94,231,255,.06); }
+    .library-tools button:not(.btn),.paper button { color:var(--cyan); }
+    .toast { background:var(--glass-2); border:1px solid rgba(94,231,255,.35); color:var(--ink); backdrop-filter:blur(14px); box-shadow:0 0 30px -8px var(--glow); }
+    .dot.on { box-shadow:0 0 8px var(--green); }
+    .status.error { color:var(--red); } .status.ok { color:var(--green); }
+    .article-panel { border-top:1px solid var(--line); }
+    .article-view h3 { font-size:24px; background:var(--aurora); -webkit-background-clip:text; background-clip:text; color:transparent; }
+    .article-view sup { color:var(--cyan); }
+
+
+    /* ===== 3D layer ===== */
+    .welcome h1,#subhead { text-shadow:0 2px 24px rgba(4,5,13,.95),0 0 2px rgba(4,5,13,.9); }
+    .welcome h1 em { text-shadow:none; filter:drop-shadow(0 0 18px rgba(124,58,237,.55)); }
+    /* Orbits become tilted planes in perspective */
+    .hero-orbit { perspective:520px; transform-style:preserve-3d; }
+    .hero-orbit .ring { animation:orbit3d 14s linear infinite; transform-style:preserve-3d; }
+    .hero-orbit .ring.r2 { animation:orbit3d-b 9s linear infinite; }
+    @keyframes orbit3d { from { transform:rotateX(72deg) rotateZ(0); } to { transform:rotateX(72deg) rotateZ(360deg); } }
+    @keyframes orbit3d-b { from { transform:rotateX(64deg) rotateY(-22deg) rotateZ(360deg); } to { transform:rotateX(64deg) rotateY(-22deg) rotateZ(0); } }
+    .orbit { perspective:200px; transform-style:preserve-3d; }
+    .orbit span { animation:orbit3d 1.8s linear infinite; }
+    .orbit span:nth-child(2) { animation:orbit3d-b 2.6s linear infinite; }
+    .orbit span:nth-child(3) { animation:orbit3d 3.8s linear infinite reverse; }
+    /* Holographic tilt: panels lean toward the cursor with a moving glare */
+    .tilt { transform:perspective(1000px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) translateZ(0);
+      transition:transform .25s ease-out; transform-style:preserve-3d; position:relative; will-change:transform; }
+    .tilt::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; opacity:0; transition:opacity .3s;
+      background:radial-gradient(420px circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.10),rgba(94,231,255,.05) 35%,transparent 60%); }
+    .tilt:hover::after { opacity:1; }
+    /* Light-speed flash when a question is sent */
+    .warp-flash { position:fixed; inset:0; z-index:5; pointer-events:none;
+      background:radial-gradient(circle at 50% 55%,rgba(180,245,255,.22),transparent 55%); animation:warpflash .9s ease-out forwards; }
+    @keyframes warpflash { from { opacity:0; transform:scale(.6); } 20% { opacity:1; } to { opacity:0; transform:scale(1.6); } }
+    @media (prefers-reduced-motion:reduce) { .tilt { transform:none!important; } .warp-flash { display:none; } }
+
+
+    /* ===== Landing: a living planet and two ways in ===== */
+    .landing { position:fixed; inset:0; z-index:30; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+      align-items:center; padding:clamp(24px,5vw,72px); overflow:hidden;
+      background:radial-gradient(60% 70% at 72% 50%,rgba(124,58,237,.16),transparent 70%),linear-gradient(90deg,rgba(4,5,13,.92),rgba(4,5,13,.35) 55%,transparent);
+      transition:opacity .7s ease,transform .7s ease,filter .7s ease; }
+    .landing.leaving { opacity:0; transform:scale(1.04); filter:blur(6px); pointer-events:none; }
+    /* While the landing or Astra is open, hide the workspace (the starfield stays behind). */
+    body:has(#landing:not([hidden])) .shell,body:has(#avatar-stage:not([hidden])) .shell { visibility:hidden; }
+    #planet { position:absolute; inset:0; width:100%; height:100%; }
+    .solar-labels { position:absolute; inset:0; pointer-events:none; }
+    .planet-label { position:fixed; left:0; top:0; pointer-events:auto; padding:3px 9px; border-radius:999px; font:600 11px/1.4 var(--mono); letter-spacing:.08em;
+      color:#e6ecff; background:rgba(6,8,22,.55); border:1px solid rgba(140,160,255,.28); backdrop-filter:blur(6px); white-space:nowrap; cursor:pointer; }
+    .planet-label:hover { color:#0a0820; background:var(--aurora); border-color:transparent; }
+    .sun-label { color:#ffd9a0; border-color:rgba(255,190,90,.45); }
+    .planet-card { position:fixed; z-index:2; transform:translate(-50%,calc(-100% - 12px)); max-width:260px; padding:12px 14px; border-radius:14px; pointer-events:none;
+      background:rgba(10,13,34,.92); border:1px solid rgba(94,231,255,.35); box-shadow:0 18px 40px -18px rgba(0,0,0,.9); display:grid; gap:4px; animation:rise .2s ease-out both; }
+    .planet-card b { color:var(--cyan); font-size:15px; } .planet-card span { font-size:13.5px; line-height:1.45; color:var(--ink); }
+    .planet-card small { font-size:11.5px; color:var(--muted); }
+    .landing-copy { z-index:1; pointer-events:none; } .landing-copy :is(button,a,kbd) { pointer-events:auto; }
+    .landing-features { list-style:none; padding:0; margin:0 0 30px; display:grid; gap:10px; max-width:520px; }
+    .landing-features li { display:grid; grid-template-columns:34px 1fr; column-gap:12px; align-items:center; }
+    .landing-features span { grid-row:span 2; width:34px; height:34px; display:grid; place-items:center; border-radius:10px; background:rgba(94,231,255,.10); border:1px solid rgba(94,231,255,.25); color:var(--cyan); }
+    .landing-features b { font-size:15px; color:var(--ink); } .landing-features small { color:var(--muted); font-size:13px; }
+    .astra-mini { padding:0; overflow:hidden; } .astra-mini img { width:100%; height:100%; object-fit:cover; border-radius:12px; }
+    .landing-copy { position:relative; max-width:600px; animation:rise .9s ease-out both; }
+    .eyebrow { font:600 12px/1 var(--mono); letter-spacing:.24em; text-transform:uppercase; color:var(--cyan); margin-bottom:20px; }
+    .eyebrow::before { content:""; display:inline-block; width:28px; height:1px; margin-right:12px; vertical-align:middle; background:var(--cyan); box-shadow:0 0 10px var(--cyan); }
+    .landing-title { font:700 clamp(36px,5.2vw,68px)/1.04 var(--serif); letter-spacing:-.03em; color:var(--ink); }
+    .landing-title em { font-style:normal; background:var(--aurora); -webkit-background-clip:text; background-clip:text; color:transparent; background-size:200% auto; animation:shimmer 8s linear infinite; }
+    .landing-sub { margin:20px 0 26px; font-size:17px; line-height:1.6; color:var(--body); max-width:520px; }
+    .landing-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; max-width:580px; }
+    .choice { display:grid; gap:6px; text-align:left; padding:22px; border-radius:20px; background:var(--glass); border:1px solid var(--line);
+      backdrop-filter:blur(16px); color:var(--ink); transition:transform .25s,border-color .25s,box-shadow .25s; position:relative; overflow:hidden; }
+    .choice::before { content:""; position:absolute; inset:-1px; border-radius:inherit; padding:1px; background:var(--aurora); opacity:0; transition:opacity .25s;
+      -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; }
+    .choice:hover { transform:translateY(-4px); box-shadow:0 24px 50px -24px rgba(124,58,237,.9); }
+    .choice:hover::before { opacity:1; }
+    .choice b { font-size:19px; font-weight:600; }
+    .choice small { color:var(--muted); font-size:13.5px; line-height:1.45; }
+    .choice-icon { width:42px; height:42px; display:grid; place-items:center; border-radius:12px; margin-bottom:8px;
+      background:linear-gradient(135deg,rgba(94,231,255,.18),rgba(167,139,250,.24)); color:var(--cyan); }
+    .choice-icon .icon { width:22px; height:22px; }
+    .choice.primary-choice { background:linear-gradient(135deg,rgba(94,231,255,.10),rgba(167,139,250,.14)),var(--glass); }
+    .landing-foot { margin-top:26px; font-size:12.5px; color:var(--muted); }
+    .landing-foot button { color:var(--cyan); text-decoration:underline; text-underline-offset:3px; }
+
+    /* Floating launcher: open Astra from anywhere in the workspace */
+    .astra-launch { position:fixed; right:22px; bottom:22px; z-index:25; display:flex; align-items:center; gap:12px; padding:6px 18px 6px 6px;
+      border-radius:999px; background:var(--glass-2); border:1px solid rgba(94,231,255,.35); backdrop-filter:blur(16px); color:var(--ink);
+      box-shadow:0 16px 40px -16px rgba(124,58,237,.9); transition:transform .2s,box-shadow .2s; animation:rise .6s ease-out both; }
+    .astra-launch:hover { transform:translateY(-3px); box-shadow:0 20px 50px -14px rgba(94,231,255,.7); }
+    .astra-face { position:relative; width:52px; height:52px; border-radius:50%; flex:none; }
+    .astra-face img { width:100%; height:100%; border-radius:50%; object-fit:cover; display:block; }
+    .astra-face::after { content:""; position:absolute; inset:-4px; border-radius:50%; border:2px solid transparent;
+      background:var(--aurora) border-box; -webkit-mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude;
+      animation:spin-slow 6s linear infinite; }
+    .astra-label { display:grid; text-align:left; line-height:1.2; }
+    .astra-label b { font-size:14px; } .astra-label small { font-size:12px; color:var(--muted); }
+    body:has(#landing:not([hidden])) .astra-launch,body:has(#avatar-stage:not([hidden])) .astra-launch { display:none; }
+    @media(max-width:680px) { .astra-launch { bottom:calc(76px + env(safe-area-inset-bottom)); right:12px; padding:5px; } .astra-label { display:none; } }
+
+    /* ===== Talk to Astra ===== */
+    .avatar-stage { position:fixed; inset:0; z-index:30; display:grid; grid-template-columns:minmax(0,1.15fr) minmax(360px,.85fr);
+      background:radial-gradient(70% 80% at 30% 45%,rgba(94,231,255,.10),transparent 65%),radial-gradient(50% 60% at 20% 80%,rgba(167,139,250,.14),transparent 70%),rgba(4,5,13,.88);
+      animation:stagein .6s ease-out both; }
+    @keyframes stagein { from { opacity:0; transform:scale(.985); } }
+    .stage-3d { position:relative; min-height:0; overflow:hidden; }
+    #avatar-canvas { position:absolute; inset:0; width:100%; height:100%;
+      -webkit-mask-image:linear-gradient(180deg,#000 70%,transparent 98%); mask-image:linear-gradient(180deg,#000 70%,transparent 98%); }
+    .voice-ring { position:absolute; left:50%; bottom:9%; width:260px; height:46px; margin-left:-130px; border-radius:50%;
+      border:1px solid rgba(94,231,255,.55); box-shadow:0 0 30px rgba(94,231,255,.35),inset 0 0 22px rgba(167,139,250,.35);
+      transform:scaleX(calc(1 + var(--level,0) * .35)) scaleY(calc(1 + var(--level,0) * .9)); opacity:calc(.35 + var(--level,0) * .65); transition:transform .08s linear,opacity .08s linear; }
+    .voice-ring::after { content:""; position:absolute; inset:-14px; border-radius:50%; border:1px dashed rgba(244,114,182,.35); animation:spin-slow 18s linear infinite; }
+    .avatar-status { position:absolute; left:24px; top:22px; font:600 12px/1 var(--mono); letter-spacing:.18em; text-transform:uppercase; color:var(--cyan);
+      padding:10px 14px; border-radius:999px; background:rgba(6,8,22,.7); border:1px solid rgba(94,231,255,.3); }
+    .avatar-status::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:9px; background:var(--cyan); box-shadow:0 0 10px var(--cyan); animation:blink 1.4s ease-in-out infinite; }
+    .stage-panel { display:grid; grid-template-rows:auto minmax(0,1fr) auto auto auto; min-height:0; border-left:1px solid var(--line);
+      background:rgba(8,11,30,.78); backdrop-filter:blur(18px); }
+    .stage-panel header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:20px 22px; border-bottom:1px solid var(--line); }
+    .stage-panel header b { display:block; font-size:20px; } .stage-panel header small { color:var(--muted); font-size:12.5px; }
+    .stage-log { overflow:auto; padding:20px 22px; display:grid; align-content:start; gap:14px; }
+    .bubble { max-width:92%; padding:13px 16px; border-radius:16px; line-height:1.6; font-size:15px; animation:rise .35s ease-out both; overflow-wrap:anywhere; }
+    .bubble.astra { background:var(--glass-2); border:1px solid var(--line); border-top-left-radius:4px; color:var(--ink); }
+    .bubble.me { justify-self:end; background:linear-gradient(135deg,rgba(94,231,255,.16),rgba(167,139,250,.22)); border:1px solid rgba(167,139,250,.3); border-top-right-radius:4px; }
+    .bubble .bubble-links { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+    .bubble .btn { padding:6px 12px; font-size:12.5px; }
+    .bubble .word { opacity:0; animation:materialize .4s ease-out forwards; animation-delay:calc(var(--i,0) * 45ms); }
+    .stage-chips { display:flex; flex-wrap:wrap; gap:8px; padding:0 22px 12px; }
+    .stage-chips button { padding:8px 13px; font-size:13px; border-radius:999px; background:rgba(255,255,255,.04); border:1px solid var(--line); color:var(--ink); }
+    .stage-chips button:hover { border-color:rgba(94,231,255,.55); box-shadow:0 0 16px -6px var(--glow); }
+    .stage-input { display:flex; gap:8px; align-items:center; padding:14px 22px; border-top:1px solid var(--line); }
+    .stage-input input { flex:1; min-width:0; padding:12px 14px; border-radius:12px; background:rgba(5,7,20,.6); border:1px solid var(--line); color:var(--ink); }
+    .mic { width:44px; height:44px; border-radius:50%; display:grid; place-items:center; flex:none; color:var(--cyan); border:1px solid rgba(94,231,255,.4); background:rgba(94,231,255,.08); }
+    .mic.listening { color:#0a0820; background:var(--aurora); border-color:transparent; animation:pulse-mic 1.2s ease-in-out infinite; }
+    @keyframes pulse-mic { 50% { box-shadow:0 0 0 10px rgba(94,231,255,.12),0 0 24px var(--glow); } }
+    .btn.stop { border-color:rgba(251,113,133,.6); color:#fda4af; }
+    .btn.stop:hover { box-shadow:0 0 18px -6px rgba(251,113,133,.9); }
+    .stage-credit { padding:0 22px 16px; font-size:11px; line-height:1.5; color:var(--muted); }
+    .stage-credit a { color:var(--muted); }
+    @media(max-width:900px) {
+      .landing { grid-template-columns:1fr; align-content:end; padding-bottom:40px; background:linear-gradient(0deg,rgba(4,5,13,.95) 30%,transparent); }
+      #planet { right:auto; left:50%; top:4%; transform:translateX(-50%); width:110vw; height:110vw; }
+      .landing-actions { grid-template-columns:1fr; }
+      .avatar-stage { grid-template-columns:1fr; grid-template-rows:42vh minmax(0,1fr); }
+      .stage-panel { border-left:0; border-top:1px solid var(--line); }
+    }
+
+    /* ===== Progress: an orbit loader with live stages and a timer ===== */
+    .cosmo-progress { display:flex; gap:18px; align-items:center; padding:16px 18px; border-radius:16px; white-space:normal;
+      background:linear-gradient(135deg,rgba(94,231,255,.07),rgba(167,139,250,.08)); border:1px solid rgba(94,231,255,.22);
+      animation:rise .35s ease-out both; }
+    .answer-card:has(> .cosmo-progress) { background:none; border:0; padding:0; box-shadow:none; backdrop-filter:none; }
+    .cp-stop { flex:none; align-self:center; }
+    #send-question.is-stop { background:linear-gradient(135deg,#f43f5e,#fb7185); box-shadow:0 8px 24px -10px rgba(244,63,94,.9); }
+    #send-question.is-stop .icon { display:none; }
+    #send-question.is-stop::before { content:""; width:12px; height:12px; border-radius:3px; background:#fff; }
+    .orbit { position:relative; width:46px; height:46px; flex:none; }
+    .orbit::before { content:""; position:absolute; inset:15px; border-radius:50%; background:radial-gradient(circle at 35% 30%,#fff,#a78bfa 45%,#4c1d95);
+      box-shadow:0 0 18px rgba(167,139,250,.9); }
+    .orbit span { position:absolute; inset:0; border-radius:50%; border:1px solid rgba(94,231,255,.25); animation:spin-slow 1.6s linear infinite; }
+    .orbit span::after { content:""; position:absolute; top:-3px; left:50%; width:6px; height:6px; margin-left:-3px; border-radius:50%; background:var(--cyan); box-shadow:0 0 10px var(--cyan); }
+    .orbit span:nth-child(2) { inset:6px; animation-duration:2.4s; animation-direction:reverse; border-color:rgba(244,114,182,.25); }
+    .orbit span:nth-child(2)::after { background:var(--pink); box-shadow:0 0 10px var(--pink); }
+    .orbit span:nth-child(3) { inset:-6px; animation-duration:3.6s; border-style:dashed; border-color:rgba(252,211,77,.18); }
+    .orbit span:nth-child(3)::after { background:var(--gold); box-shadow:0 0 10px var(--gold); width:4px; height:4px; }
+    .cp-body { min-width:0; flex:1; }
+    .cp-title { display:block; color:var(--ink); font-size:14.5px; font-weight:600; }
+    .cp-title::after { content:"…"; display:inline-block; width:1.2em; animation:dots 1.4s steps(4,end) infinite; overflow:hidden; vertical-align:bottom; }
+    @keyframes dots { from { width:0; } to { width:1.2em; } }
+    .cp-steps { list-style:none; margin:8px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12.5px; color:var(--muted); }
+    .cp-steps li { display:flex; align-items:center; gap:6px; transition:color .3s; }
+    .cp-steps li::before { content:""; width:7px; height:7px; border-radius:50%; border:1px solid currentColor; }
+    .cp-steps li.active { color:var(--cyan); } .cp-steps li.active::before { background:var(--cyan); border-color:var(--cyan); box-shadow:0 0 10px var(--cyan); animation:blink 1s ease-in-out infinite; }
+    .cp-steps li.done { color:var(--body); } .cp-steps li.done::before { background:var(--violet); border-color:var(--violet); }
+    @keyframes blink { 50% { opacity:.35; } }
+    .cp-time { display:block; margin-top:8px; font-size:11.5px; color:var(--muted); }
+    /* "Being written": sentences materialise one after another with a cursor */
+    .answer-prose.writing .sentence,.answer-prose.writing .cite { opacity:0; animation:materialize .55s ease-out forwards; animation-delay:calc(var(--i,0) * 160ms); }
+    .answer-prose.writing::after { content:""; display:inline-block; width:2px; height:1.1em; margin-left:4px; vertical-align:text-bottom;
+      background:var(--cyan); box-shadow:0 0 8px var(--cyan); animation:caret .8s steps(2) infinite; }
+    @keyframes materialize { from { opacity:0; filter:blur(6px); transform:translateY(4px); } to { opacity:1; filter:none; transform:none; } }
+    @keyframes caret { 50% { opacity:0; } }
+    .claim.reveal { animation:materialize .5s ease-out both; animation-delay:calc(var(--i,0) * 90ms); }
+    @media (prefers-reduced-motion:reduce) {
+      *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition:none!important; }
+      body::before { animation:none; }
+    }
+    @media(max-width:680px) {
+      /* No blur here: backdrop-filter would re-anchor the fixed brand star to the bottom bar. */
+      .sidebar { background:rgba(6,8,22,.94); backdrop-filter:none; }
+      .hero-orbit { width:96px; height:96px; margin-bottom:16px; } .hero-orbit .planet { inset:28px; }
+      .nav .active::before { display:none; }
+      .nav button span { background:none; border:0; backdrop-filter:none; }
+      .cosmo-progress { gap:12px; padding:12px; }
+    }
+  </style>
 </head>
 <body>
+  <canvas id="starfield" aria-hidden="true"></canvas>
+  <section id="landing" class="landing" aria-label="Welcome to AstroVerify">
+    <canvas id="planet" aria-hidden="true"></canvas>
+    <div id="solar-labels" class="solar-labels"></div>
+    <div id="planet-card" class="planet-card" role="status" hidden></div>
+    <div class="landing-copy">
+      <p class="eyebrow">AstroVerify · for astronomy lovers &amp; students</p>
+      <h1 class="landing-title">The universe, explained.<br><em>Every fact checked.</em></h1>
+      <p class="landing-sub">Ask anything about space. AstroVerify answers from your own papers and trusted sources (research papers, Wikipedia and the web), then an independent AI checks every claim and shows you the evidence.</p>
+      <ul class="landing-features">
+        <li><span><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg></span><b>Answers with references</b><small>Every sentence cites its source</small></li>
+        <li><span>✓</span><b>Every claim verified</b><small>A second model checks each one</small></li>
+        <li><span>✦</span><b>Talk to Astra · write reports</b><small>Voice guide and verified articles</small></li>
+      </ul>
+      <div class="landing-actions">
+        <button class="choice primary-choice" id="choose-chat" type="button"><span class="choice-icon"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></span><b>Ask your question</b><small>Chat with your papers and trusted sources.</small></button>
+        <button class="choice" id="choose-avatar" type="button"><span class="choice-icon astra-mini"><img src="/static/avatar/astra-face.jpg" alt="" width="42" height="42"></span><b>Talk to Astra</b><small>Your astronomy guide. Speak or type.</small></button>
+      </div>
+      <p class="landing-foot">Hover a planet for a fact, click it to ask about it · <kbd>Esc</kbd> opens the workspace</p>
+    </div>
+  </section>
+  <section id="avatar-stage" class="avatar-stage" aria-label="Talk to Astra" hidden>
+    <div class="stage-3d">
+      <canvas id="avatar-canvas" aria-hidden="true"></canvas>
+      <div class="voice-ring" aria-hidden="true"></div>
+      <div class="avatar-status" id="avatar-status">Loading Astra</div>
+    </div>
+    <div class="stage-panel">
+      <header><div><b>Astra</b><small>Astronomy guide · answers come from your sources</small></div><button class="btn" id="avatar-back" type="button">Back to workspace</button></header>
+      <div class="stage-log" id="avatar-log" aria-live="polite"></div>
+      <div class="stage-chips" id="avatar-chips"></div>
+      <form class="stage-input" id="avatar-form">
+        <button type="button" class="mic" id="avatar-mic" title="Speak your question" aria-label="Speak your question"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
+        <input id="avatar-question" maxlength="2000" placeholder="Ask Astra anything about astronomy…" aria-label="Ask Astra" autocomplete="off">
+        <button type="submit" class="btn primary" id="avatar-ask">Ask</button>
+        <button type="button" class="btn stop" id="avatar-stop" hidden>Stop</button>
+      </form>
+      <p class="stage-credit">Avatar: example avatar created at <a href="https://readyplayer.me/" target="_blank" rel="noopener noreferrer">Ready Player Me</a>, from the <a href="https://github.com/met4citizen/TalkingHead" target="_blank" rel="noopener noreferrer">TalkingHead</a> project, licensed <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC 4.0</a> (non-commercial use). Voice and microphone use your browser’s speech engine.</p>
+    </div>
+  </section>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
       <symbol id="i-star" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" stroke-width=".65"/><path d="M16 1Q18 14 31 16Q18 18 16 31Q14 18 1 16Q14 14 16 1" stroke="none" fill="currentColor"/></symbol>
@@ -354,6 +770,7 @@
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
       <symbol id="i-upload" viewBox="0 0 24 24"><path d="M4 16v5h16v-5M12 16V3M6 9l6-6 6 6"/></symbol>
       <symbol id="i-lines" viewBox="0 0 24 24"><path d="M3 5h18M3 11h13M3 17h9"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></symbol>
       <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10M7 5l9 5"/></symbol>
     </defs>
   </svg>
@@ -411,6 +828,7 @@
       <section class="view active" id="view-chat" aria-label="Astronomy evidence assistant">
         <div class="chat-wrap">
           <div class="welcome" id="welcome">
+            <div class="hero-orbit" aria-hidden="true"><span class="ring"><i></i></span><span class="ring r2"><i></i></span><span class="planet"></span></div>
             <h1><span id="greeting">Welcome</span>, <em>Astronomer</em></h1>
             <p id="subhead" aria-live="polite">Explore your astronomy sources</p>
           </div>
@@ -509,6 +927,159 @@
     </dialog>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <button type="button" class="astra-launch" id="astra-launch" title="Talk to Astra, your astronomy guide">
+    <span class="astra-face"><img src="/static/avatar/astra-face.jpg" alt="" width="52" height="52"></span>
+    <span class="astra-label"><b>Talk to Astra</b><small>Speak or type</small></span>
+  </button>
+  <script>
+    // Cosmos interface helpers: live starfield, activity beam, progress panel, writing reveal.
+    // Read the address before the app script rewrites it (deep links like ?astra).
+    window.__startParams = new URLSearchParams(location.search);
+    (function () {
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const canvas = document.getElementById("starfield");
+      const ctx = canvas.getContext("2d");
+      let stars = [], shooting = null, width = 0, height = 0, ratio = 1;
+      const palette = ["255,255,255", "190,220,255", "200,180,255", "255,220,240", "180,245,255"];
+      function resize() {
+        ratio = Math.min(devicePixelRatio || 1, 2);
+        width = innerWidth; height = innerHeight;
+        canvas.width = width * ratio; canvas.height = height * ratio;
+        canvas.style.width = width + "px"; canvas.style.height = height + "px";
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const count = Math.round(Math.min(320, width * height / 5200));
+        stars = Array.from({length: count}, () => ({
+          x: Math.random() * width, y: Math.random() * height,
+          r: Math.random() < .08 ? 1.2 + Math.random() * 1.1 : .25 + Math.random() * .8,
+          phase: Math.random() * Math.PI * 2, speed: .4 + Math.random() * 1.4,
+          drift: .02 + Math.random() * .06, color: palette[Math.floor(Math.random() * palette.length)],
+        }));
+      }
+      function draw(time) {
+        ctx.clearRect(0, 0, width, height);
+        for (const s of stars) {
+          const twinkle = reduced ? .8 : .55 + .45 * Math.sin(time / 1000 * s.speed + s.phase);
+          if (!reduced) { s.x -= s.drift; if (s.x < -2) s.x = width + 2; }
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(${s.color},${twinkle})`;
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+          if (s.r > 1.2) { // soft glow on the brightest stars
+            ctx.beginPath();
+            ctx.fillStyle = `rgba(${s.color},${twinkle * .12})`;
+            ctx.arc(s.x, s.y, s.r * 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        if (!reduced) {
+          if (!shooting && Math.random() < .0025) {
+            shooting = {x: Math.random() * width * .8 + width * .2, y: Math.random() * height * .4, life: 1};
+          }
+          if (shooting) {
+            const {x, y, life} = shooting;
+            const tail = ctx.createLinearGradient(x, y, x + 140, y - 70);
+            tail.addColorStop(0, `rgba(180,245,255,${life})`);
+            tail.addColorStop(1, "rgba(180,245,255,0)");
+            ctx.strokeStyle = tail; ctx.lineWidth = 1.6;
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 140, y - 70); ctx.stroke();
+            shooting.x -= 9; shooting.y += 4.5; shooting.life -= .018;
+            if (shooting.life <= 0) shooting = null;
+          }
+          requestAnimationFrame(loop);
+        }
+      }
+      function loop(time) {
+        if (document.documentElement.classList.contains("has-3d")) return;  // 3D galaxy took over
+        if (!document.hidden) draw(time); else requestAnimationFrame(loop);
+      }
+      addEventListener("resize", () => { resize(); if (reduced) draw(0); });
+      resize();
+      reduced ? draw(0) : requestAnimationFrame(loop);
+
+
+      // Holographic tilt: interactive panels lean toward the cursor, with a glare.
+      const TILT = ".composer, .metric, #recent-answer, .suggestions button";
+      let tilted = null;
+      document.addEventListener("pointermove", event => {
+        const el = reduced ? null : event.target.closest?.(TILT);
+        if (tilted && tilted !== el) { tilted.style.setProperty("--rx", "0deg"); tilted.style.setProperty("--ry", "0deg"); }
+        tilted = el;
+        if (!el) return;
+        el.classList.add("tilt");
+        const box = el.getBoundingClientRect();
+        const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
+        el.style.setProperty("--ry", `${((x - .5) * 6).toFixed(2)}deg`);
+        el.style.setProperty("--rx", `${((.5 - y) * 5).toFixed(2)}deg`);
+        el.style.setProperty("--mx", `${(x * 100).toFixed(1)}%`);
+        el.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
+      });
+
+      let inflight = 0;
+      function format(seconds) {
+        return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+      }
+      const esc = text => String(text).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+      window.cosmos = {
+        // The beam under the top bar shows whenever a request is in flight.
+        busy(delta) {
+          inflight = Math.max(0, inflight + delta);
+          if (inflight) document.body.dataset.busy = ""; else delete document.body.dataset.busy;
+        },
+        // An orbit loader with named stages and an elapsed-time counter. Stages advance
+        // on a typical timeline (or from real server steps via update) and never show
+        // "done" for the last stage until the result has arrived.
+        progress(element, title, steps, stepSeconds = 9, onStop = null) {
+          const started = Date.now();
+          element.innerHTML = `<div class="cosmo-progress" role="status" aria-live="polite">
+            <div class="orbit" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="cp-body"><b class="cp-title">${esc(title)}</b>
+              <ol class="cp-steps">${steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>
+              <small class="cp-time">0s elapsed · the panel updates live</small></div>
+            ${onStop ? '<button class="btn stop cp-stop" type="button">Stop</button>' : ""}</div>`;
+          if (onStop) element.querySelector(".cp-stop").onclick = event => {
+            event.stopPropagation(); event.currentTarget.disabled = true; event.currentTarget.textContent = "Stopping…"; onStop();
+          };
+          const items = [...element.querySelectorAll(".cp-steps li")];
+          const titleEl = element.querySelector(".cp-title");
+          const timeEl = element.querySelector(".cp-time");
+          let forced = null;
+          const tick = () => {
+            const seconds = Math.round((Date.now() - started) / 1000);
+            const index = forced ?? Math.min(Math.floor(seconds / stepSeconds), items.length - 1);
+            items.forEach((li, i) => li.className = i < index ? "done" : i === index ? "active" : "");
+            timeEl.textContent = `${format(seconds)} elapsed · still working`;
+          };
+          tick();
+          const timer = setInterval(tick, 1000);
+          return {
+            update(text, index) { if (text) titleEl.textContent = text; if (index !== undefined) forced = index; tick(); },
+            stop() { clearInterval(timer); },
+          };
+        },
+        // Hyperspace jump: the 3D camera lunges forward (galaxy script) plus a flash.
+        jump() {
+          if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          window.cosmos.warp?.();
+          const flash = document.createElement("div"); flash.className = "warp-flash";
+          document.body.append(flash); setTimeout(() => flash.remove(), 1000);
+        },
+        // Sentences materialise one after another with a cursor, so a new answer reads
+        // as being written. Claims in the details fade in the same way.
+        reveal(root) {
+          for (const prose of root.querySelectorAll(".answer-prose")) {
+            const parts = [...prose.querySelectorAll(".sentence,.cite")];
+            parts.forEach((part, i) => part.style.setProperty("--i", String(i)));
+            prose.classList.add("writing");
+            setTimeout(() => prose.classList.remove("writing"), parts.length * 160 + 700);
+          }
+          root.querySelectorAll(".claim").forEach((claim, i) => {
+            claim.style.setProperty("--i", String(i));
+            claim.classList.add("reveal");
+          });
+        },
+      };
+    })();
+  </script>
 
   <script>
     const SESSION_KEY = "astronomy-rag-session-v2";
@@ -521,7 +1092,7 @@
     let lastRoute = null;
     const names = {chat:"Chat",history:"Conversation history",pipeline:"Document processing",metrics:"Document statistics",graph:"Knowledge graph",evidence:"Search evidence",policy:"Retrieval strategy"};
     const get = id => document.getElementById(id);
-    const api = async (url, options={}) => { const response = await fetch(url, options); const text = await response.text(); let data = {}; try { data = text ? JSON.parse(text) : {}; } catch { data = {detail: response.ok ? 'The server sent an unreadable reply.' : `Server error (${response.status}). See the terminal running the API for details.`}; } if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`); return data; };
+    const api = async (url, options={}) => { cosmos.busy(1); let response; try { response = await fetch(url, options); } finally { cosmos.busy(-1); } const text = await response.text(); let data = {}; try { data = text ? JSON.parse(text) : {}; } catch { data = {detail: response.ok ? 'The server sent an unreadable reply.' : `Server error (${response.status}). See the terminal running the API for details.`}; } if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`); return data; };
     const showToast = message => { const toast = get("toast"); toast.textContent = message; toast.classList.add("show"); setTimeout(() => toast.classList.remove("show"), 3600); };
     let papers=[],selectedDocs=[],libraryReady=false,libraryRequest=0;
     const scopeKey = () => sessionId + ":" + selectedDocs.join();
@@ -1010,17 +1581,24 @@
         const length = panel.querySelector(`input[name="len-${id}"]:checked`).value;
         const instructions = panel.querySelector(".article-instructions").value.trim() || null;
         button.disabled = true;
-        panel.innerHTML = '<p class="status" role="status">Starting…</p>';
+        const stage = text => /Planning/.test(text) ? 0 : /Drafting|Verifying|Correcting/.test(text) ? 1 : /Writing/.test(text) ? 2 : /Checking/.test(text) ? 3 : undefined;
+        let jobId = null;
+        const writing = cosmos.progress(panel, "Starting the article",
+          ["Planning research questions", "Researching & verifying", "Writing from verified claims", "Checking every sentence"], 9,
+          () => { if (jobId) api(sessionUrl(`/articles/${jobId}/cancel`), {method:"POST"}).catch(() => {}); });
         try {
           let job = await api(sessionUrl("/articles"), {method:"POST", headers:{"Content-Type":"application/json"},
             body: JSON.stringify({answer_id:id, length, instructions})});
+          jobId = job.job_id;
           const statusUrl = sessionUrl(`/articles/${job.job_id}`);
-          while (!["completed","failed"].includes(job.status)) {
-            panel.innerHTML = `<p class="status" role="status">${escapeHtml(job.step || "Working")}…</p>`;
+          while (!["completed","failed","cancelled"].includes(job.status)) {
+            writing.update(job.step || "Working", stage(job.step || ""));
             await new Promise(resolve => setTimeout(resolve, 3000));
             job = await api(statusUrl);
           }
+          if (job.status === "cancelled") { writing.stop(); panel.innerHTML = '<p class="status">Article stopped. Nothing more will be researched or written.</p>'; return; }
           if (job.status === "failed") throw new Error(job.error || "The article could not be written.");
+          writing.stop();
           panel.innerHTML = articleHtml(job.result, job.job_id);
           panel.querySelector("[data-article-copy]").onclick = async () => {
             try { await navigator.clipboard.writeText(job.result.markdown); showToast("Article Markdown copied."); }
@@ -1028,6 +1606,7 @@
           };
           panel.scrollIntoView({block:"start"});
         } catch (error) {
+          writing.stop();
           panel.innerHTML = `<p class="status error">${escapeHtml(error.message)}</p>`;
         } finally {
           button.disabled = false;
@@ -1205,31 +1784,39 @@
       busyAnswers.add(id);
       const copies = document.querySelectorAll(`[data-answer="${id}"]`);
       copies.forEach(el=>el.querySelectorAll("[data-action]").forEach(b=>b.disabled=true));
+      const loaders = [];
+      const actionController = new AbortController();
       function showProgress(message, failed=false) {
+        loaders.splice(0).forEach(loader => loader.stop());
         for (const el of document.querySelectorAll(`[data-answer="${id}"]`)) {
           const progress = el.querySelector(".action-status");
           progress.className = "status action-status" + (failed ? " error" : "");
-          progress.textContent = message;
+          if (failed) progress.textContent = message;
+          else loaders.push(cosmos.progress(progress, message, action==="verify"
+            ? ["Splitting into single claims", "Searching evidence for each claim", "Independent checker reviewing", "Reviewing citations"]
+            : ["Rewriting flagged claims from evidence", "Re-checking the rewrites", "Re-checking dependent claims"], 12,
+            () => actionController.abort()));
           if (action==="verify") {
             el.querySelector(".verifier-name").textContent = failed ? "Check failed" : "Checking…";
             if (failed) el.querySelector('[data-action="verify"]').textContent = "Retry verification";
           }
         }
       }
-      showProgress(action==="verify" ? "Separating claims, checking evidence and reviewing citations…" : "Correcting flagged claims and rechecking dependencies…");
+      showProgress(action==="verify" ? "Verifying every claim" : "Correcting flagged claims");
       try {
         const method = card.querySelector('.verify-mode input[type="radio"]:checked')?.value || "classic";
         const verifyBody = method === "same" ? {mode:"same"} : method === "classic" ? {mode:"classic"}
           : {mode:"custom",external_sources:["web"],include_documents:method === "both"};
         const result = await api(sessionUrl(`/answers/${id}/${action}`),
           action==="verify"
-            ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(verifyBody)}
-            : {method:"POST"});
+            ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(verifyBody),signal:actionController.signal}
+            : {method:"POST",signal:actionController.signal});
         savedAnswers = savedAnswers.map(s=>s.audit_log_id===id ? result : s);
         const historyCard = card.closest(".history-entry");
         for (const el of document.querySelectorAll(`[data-answer="${id}"]`)) {
           el.dataset.answer = result.audit_log_id;
           el.innerHTML = renderVersion(result);
+          cosmos.reveal(el);
           const row = el.closest(".history-entry");
           if (row) {
             row.querySelector(".history-preview").innerHTML = badgesFor(result);
@@ -1239,9 +1826,16 @@
         if (card.isConnected) (historyCard || card).scrollIntoView({block:"start"});
         renderOverview();
       } catch (error) {
+        if (error.name === "AbortError") {
+          showProgress("Stopped. The answer was not changed here; if the server finished anyway, the result will appear in History.", true);
+          for (const el of document.querySelectorAll(`[data-answer="${id}"] .action-status`)) el.classList.remove("error");
+          if (action==="verify") document.querySelectorAll(`[data-answer="${id}"] .verifier-name`).forEach(n=>n.textContent="Not run yet");
+          return;
+        }
         if (action==="verify") item.verification_error = error.message;
         showProgress(error.message, true);
       } finally {
+        loaders.splice(0).forEach(loader => loader.stop());
         busyAnswers.delete(id);
         document.querySelectorAll(`[data-answer="${id}"] [data-action]`).forEach(b=>b.disabled=false);
       }
@@ -1300,33 +1894,48 @@
       user.textContent=question;
       const block=document.createElement("div");
       block.className="assistant-block";
-      block.innerHTML='<div class="assistant-mark">✦</div><div class="answer-card" role="status">Drafting an answer from the evidence…</div>';
+      block.innerHTML='<div class="assistant-mark">✦</div><div class="answer-card"></div>';
       log.append(user,block);
       get("welcome").hidden=true;
       const button=get("send-question");
-      button.disabled=true;
+      const controller=new AbortController();
+      const stopDraft=()=>controller.abort();
+      window.__stopDraft=stopDraft;
+      button.classList.add("is-stop"); button.title="Stop generating"; button.setAttribute("aria-label","Stop generating");
       const card=block.querySelector(".answer-card");
+      const outside = externalSources.length ? [`Consulting ${externalSources.join(", ")}`] : [];
+      const drafting = cosmos.progress(card, "Drafting your answer",
+        ["Searching your documents", ...outside, "Writing with the drafting model", "Linking citations"], 9, stopDraft);
       block.scrollIntoView({block:"center"});
       try {
         const data=await api(sessionUrl("/draft"),{
-          method:"POST",headers:{"Content-Type":"application/json"},
+          method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
           body:JSON.stringify({question,document_ids:docIds,external_sources:externalSources})
         });
         lastRoute={query:question,method:data.retrieval_method,reason:data.route_reason};
         renderLastRoute();
         savedAnswers.unshift(data);
+        drafting.stop();
         card.innerHTML=widget(data);
+        cosmos.reveal(card);
         renderOverview();
         await Promise.all([refreshHistory(),loadLibrary()]);
       } catch(error) {
-        card.innerHTML=`<p class="status error">${escapeHtml(error.message)}</p><button class="btn">Retry draft</button>`;
+        drafting.stop();
+        const stopped = error.name === "AbortError";
+        card.innerHTML= stopped
+          ? `<p class="status">Generation stopped. If the server had almost finished, the draft may still appear in History.</p><button class="btn">Ask again</button>`
+          : `<p class="status error">${escapeHtml(error.message)}</p><button class="btn">Retry draft</button>`;
         card.querySelector("button").onclick=()=>{
           if (button.disabled) return;
           user.remove();
           block.remove();
           generate(question,externalSources,docIds);
         };
-      } finally {button.disabled=false;}
+      } finally {
+        if (window.__stopDraft===stopDraft) window.__stopDraft=null;
+        button.classList.remove("is-stop"); button.title="Ask"; button.setAttribute("aria-label","Ask");
+      }
     }
 
     // Dashboard and global navigation
@@ -1510,6 +2119,7 @@
     });
     get("chat-form").addEventListener("submit",async event=>{
       event.preventDefault();
+      if (window.__stopDraft) { window.__stopDraft(); return; }  // the send button is a Stop button while drafting
       const question = questionBox.value.trim();
       if (!question) return;
       if (!libraryReady) return showToast("Refresh the library before asking a question.");
@@ -1530,6 +2140,454 @@
     } else {
       setSession(sessionId);
     }
+  </script>
+  <script>
+    // Landing planet + "Talk to Astra" 3D avatar with voice, microphone and Stop.
+    (function () {
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const $ = id => document.getElementById(id);
+      const landing = $("landing"), stage = $("avatar-stage");
+      const scripts = {};
+      const load = src => scripts[src] ||= new Promise((ok, fail) => {
+        const tag = document.createElement("script"); tag.src = src; tag.onload = ok; tag.onerror = fail; document.head.append(tag);
+      });
+      const loadThree = () => load("https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js");
+      const loadGltf = () => loadThree().then(() => load("https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"));
+
+      // ---------- Landing screen ----------
+      const startParams = window.__startParams || new URLSearchParams(location.search);
+      const deepLink = startParams.has("answer");
+      function showLanding() { landing.hidden = false; requestAnimationFrame(() => landing.classList.remove("leaving")); startPlanet(); }
+      function leaveLanding(then) {
+        landing.classList.add("leaving");
+        setTimeout(() => { landing.hidden = true; then?.(); }, reduced ? 0 : 650);
+      }
+      $("choose-chat").onclick = () => leaveLanding(() => $("chat-question")?.focus());
+      $("choose-avatar").onclick = () => leaveLanding(openAvatar);
+      document.addEventListener("keydown", e => { if (e.key === "Escape" && !landing.hidden) leaveLanding(); });
+      $("home").addEventListener("click", () => { closeAvatar(); showLanding(); });
+
+      let planetRunning = false;
+      // The landing scene: a living solar system with names, facts on hover and
+      // click-to-ask. Planet looks are procedural shaders (no image textures needed).
+      const BODIES = [
+        {name: "Mercury", r: .13, orbit: 2.3, speed: 1.6, a: "#8c8c94", b: "#5a5a63", c: "#b9b6b0", kind: 0, fact: "The smallest planet. A year there lasts only 88 Earth days."},
+        {name: "Venus", r: .21, orbit: 3.1, speed: 1.2, a: "#e8c27a", b: "#c48a3f", c: "#f3dfb0", kind: 1, fact: "The hottest planet: its thick carbon-dioxide atmosphere traps heat."},
+        {name: "Earth", r: .22, orbit: 4.0, speed: 1.0, a: "#1e5aa8", b: "#2f8a4e", c: "#ffffff", kind: 2, fact: "The only world we know of that hosts life."},
+        {name: "Mars", r: .17, orbit: 4.9, speed: .8, a: "#c1440e", b: "#8a2d0a", c: "#e3a072", kind: 0, fact: "Home to Olympus Mons, the tallest volcano in the Solar System."},
+        {name: "Jupiter", r: .58, orbit: 6.6, speed: .43, a: "#d8b48a", b: "#9c6b45", c: "#f4e3c9", kind: 1, fact: "The largest planet. Its Great Red Spot is a storm wider than Earth."},
+        {name: "Saturn", r: .48, orbit: 8.3, speed: .32, a: "#e8d49c", b: "#b39a62", c: "#f6ecd0", kind: 1, rings: true, fact: "Its rings are made mostly of water ice, with some rock and dust."},
+        {name: "Uranus", r: .33, orbit: 9.7, speed: .23, a: "#9fe3ea", b: "#5fbfcc", c: "#d6f6f8", kind: 1, tilt: 1.7, fact: "It spins on its side, tilted by about 98 degrees."},
+        {name: "Neptune", r: .32, orbit: 10.9, speed: .18, a: "#3f6fd8", b: "#21409a", c: "#8fb0ff", kind: 1, fact: "It has the fastest winds ever measured in the Solar System."},
+      ];
+      const NOISE = `
+        float hash(vec3 p){ p = fract(p*0.3183099+0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+        float noise(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
+          return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+                     mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z); }
+        float fbm(vec3 p){ float v=0.0, a=0.5; for(int i=0;i<5;i++){ v+=a*noise(p); p*=2.03; a*=0.5; } return v; }`;
+      function startPlanet() {
+        if (planetRunning) return;
+        loadThree().then(() => {
+          if (planetRunning) return; planetRunning = true;
+          const canvas = $("planet"), labels = $("solar-labels"), card = $("planet-card");
+          let renderer;
+          try { renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true}); } catch { return; }
+          renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+          const scene = new THREE.Scene();
+          const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+          const system = new THREE.Group(); scene.add(system);
+
+          // Sun: boiling surface shader + soft corona sprites.
+          const sunMaterial = new THREE.ShaderMaterial({
+            uniforms: {uTime: {value: 0}},
+            vertexShader: `varying vec3 vN; varying vec3 vView; void main(){ vN = normal; vec4 w = modelMatrix*vec4(position,1.0); vView = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix*viewMatrix*w; }`,
+            fragmentShader: `uniform float uTime; varying vec3 vN; varying vec3 vView; ${NOISE}
+              void main(){ float n = fbm(normalize(vN)*4.0 + vec3(uTime*0.12)); float m = fbm(normalize(vN)*9.0 - vec3(uTime*0.2));
+                vec3 col = mix(vec3(1.0,0.45,0.05), vec3(1.0,0.85,0.35), n); col = mix(col, vec3(1.0,0.98,0.8), smoothstep(0.55,0.85,m)*0.6);
+                float limb = pow(max(dot(normalize(vN), vView),0.0), 0.45); gl_FragColor = vec4(col*(0.65+0.55*limb), 1.0); }`,
+          });
+          const sun = new THREE.Mesh(new THREE.SphereGeometry(1.0, 64, 64), sunMaterial); system.add(sun);
+          function glow(color, size, opacity) {
+            const c = document.createElement("canvas"); c.width = c.height = 128;
+            const g = c.getContext("2d"), grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+            grad.addColorStop(0, color); grad.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity}));
+            sprite.scale.set(size, size, 1); return sprite;
+          }
+          system.add(glow("rgba(255,190,90,.9)", 4.2, .9), glow("rgba(255,120,60,.5)", 8.5, .55));
+
+          // Planets share one shader: rocky (0), banded gas (1) or Earth-like (2).
+          const planets = BODIES.map((body, i) => {
+            const material = new THREE.ShaderMaterial({
+              uniforms: {uTime: {value: 0}, uA: {value: new THREE.Color(body.a)}, uB: {value: new THREE.Color(body.b)}, uC: {value: new THREE.Color(body.c)}, uKind: {value: body.kind}, uSeed: {value: i * 7.3}},
+              vertexShader: `varying vec3 vObj; varying vec3 vWN; varying vec3 vWP; void main(){ vObj = normal; vWN = normalize(mat3(modelMatrix)*normal); vec4 w = modelMatrix*vec4(position,1.0); vWP = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+              fragmentShader: `uniform float uTime; uniform vec3 uA; uniform vec3 uB; uniform vec3 uC; uniform float uKind; uniform float uSeed;
+                varying vec3 vObj; varying vec3 vWN; varying vec3 vWP; ${NOISE}
+                void main(){ vec3 n = normalize(vObj); vec3 col;
+                  if (uKind < 0.5) { float h = fbm(n*5.0 + uSeed); col = mix(uB, uA, h); col = mix(col, uC, smoothstep(0.62,0.8,fbm(n*12.0+uSeed))); }
+                  else if (uKind < 1.5) { float w = fbm(n*3.0 + vec3(uTime*0.02, 0.0, uSeed)); float bands = sin(n.y*16.0 + w*4.0)*0.5+0.5;
+                    col = mix(uB, uA, bands); col = mix(col, uC, smoothstep(0.6,0.9,fbm(vec3(n.x*2.0,n.y*24.0,n.z*2.0)+uSeed))*0.5); }
+                  else { float land = fbm(n*3.2 + uSeed); col = land > 0.52 ? mix(uB, vec3(0.55,0.45,0.3), smoothstep(0.6,0.75,land)) : uA;
+                    col = mix(col, vec3(0.95), smoothstep(0.82,0.95,abs(n.y)));
+                    float cloud = fbm(n*5.0 + vec3(uTime*0.03,0.0,0.0)); col = mix(col, uC, smoothstep(0.55,0.75,cloud)*0.75); }
+                  vec3 L = normalize(-vWP); float d = max(dot(normalize(vWN), L), 0.0);
+                  vec3 V = normalize(cameraPosition - vWP); float rim = pow(1.0 - max(dot(normalize(vWN), V),0.0), 3.0);
+                  gl_FragColor = vec4(col*(0.28 + d*1.0) + vec3(0.35,0.6,1.0)*rim*(0.25 + 0.35*d), 1.0); }`,
+            });
+            const mesh = new THREE.Mesh(new THREE.SphereGeometry(body.r, 48, 48), material);
+            mesh.rotation.z = body.tilt || 0.3;
+            const pivot = new THREE.Group(); pivot.rotation.y = i * 2.39996;  // golden angle: planets start well spread out
+            mesh.position.x = body.orbit; pivot.add(mesh); system.add(pivot);
+            if (body.rings) {
+              const ring = new THREE.Mesh(new THREE.RingGeometry(body.r * 1.35, body.r * 2.25, 96),
+                new THREE.MeshBasicMaterial({color: 0xe9dcb6, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false}));
+              ring.rotation.x = Math.PI * 0.42; mesh.add(ring);
+            }
+            // Orbit path.
+            const points = Array.from({length: 161}, (_, k) => new THREE.Vector3(Math.cos(k / 160 * Math.PI * 2) * body.orbit, 0, Math.sin(k / 160 * Math.PI * 2) * body.orbit));
+            system.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({color: 0x8b7cff, transparent: true, opacity: .18})));
+            const label = document.createElement("button");
+            label.type = "button"; label.className = "planet-label"; label.textContent = body.name; label.dataset.index = i;
+            labels.append(label);
+            return {body, mesh, pivot, material, label};
+          });
+          const sunLabel = document.createElement("button");
+          sunLabel.type = "button"; sunLabel.className = "planet-label sun-label"; sunLabel.textContent = "Sun"; labels.append(sunLabel);
+          const SUN_FACT = "A star holding 99.8% of the Solar System's mass.";
+
+          // Hover a planet (or its name) for a fact; click to ask about it in the chat.
+          let hovered = null;
+          const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+          function showFact(name, fact, x, y) {
+            card.innerHTML = `<b>${name}</b><span>${fact}</span><small>Click to ask about ${name}</small>`;
+            card.style.left = `${x}px`; card.style.top = `${y}px`; card.hidden = false;
+          }
+          function pick(name) {
+            const question = name === "Sun" ? "How does the Sun produce its energy?" : `What are the main characteristics of ${name}?`;
+            leaveLanding(() => { const box = $("chat-question"); box.value = question; box.focus(); box.dispatchEvent(new Event("input")); });
+          }
+          labels.addEventListener("pointerover", e => {
+            const l = e.target.closest(".planet-label"); if (!l) return;
+            const r = l.getBoundingClientRect(), p = l.dataset.index !== undefined ? planets[l.dataset.index].body : null;
+            showFact(p ? p.name : "Sun", p ? p.fact : SUN_FACT, r.left + r.width / 2, r.top);
+          });
+          labels.addEventListener("pointerout", () => { if (!hovered) card.hidden = true; });
+          labels.addEventListener("click", e => { const l = e.target.closest(".planet-label"); if (l) pick(l.textContent); });
+          canvas.addEventListener("pointermove", e => {
+            const r = canvas.getBoundingClientRect();
+            mouse.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+            raycaster.setFromCamera(mouse, camera);
+            const hit = raycaster.intersectObjects([sun, ...planets.map(p => p.mesh)])[0];
+            hovered = hit ? (hit.object === sun ? {name: "Sun", fact: SUN_FACT} : planets.find(p => p.mesh === hit.object).body) : null;
+            canvas.style.cursor = hovered ? "pointer" : "";
+            if (hovered) showFact(hovered.name, hovered.fact, e.clientX, e.clientY - 14); else card.hidden = true;
+          });
+          canvas.addEventListener("click", () => { if (hovered) pick(hovered.name); });
+
+          const pointer = {x: 0, y: 0};
+          addEventListener("pointermove", e => { pointer.x = e.clientX / innerWidth - .5; pointer.y = e.clientY / innerHeight - .5; });
+          function size() {
+            const r = canvas.getBoundingClientRect(); renderer.setSize(r.width, r.height, false);
+            camera.aspect = r.width / r.height || 1;
+            // Wide screens: shift the picture right so the text on the left stays clear.
+            if (innerWidth > 900) camera.setViewOffset(r.width, r.height, -r.width * 0.17, 0, r.width, r.height);
+            else camera.clearViewOffset();
+            camera.updateProjectionMatrix();
+          }
+          addEventListener("resize", size); size();
+          const clock = new THREE.Clock(), v = new THREE.Vector3();
+          (function frame() {
+            if (!landing.hidden && !document.hidden) {
+              const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;  // getElapsedTime() would reset the delta
+              sunMaterial.uniforms.uTime.value = t;
+              const pace = reduced ? 0 : 1;
+              planets.forEach(p => {
+                p.material.uniforms.uTime.value = t;
+                if (p !== hoveredPlanet()) p.pivot.rotation.y += dt * p.body.speed * 0.12 * pace;
+                p.mesh.rotation.y += dt * 0.4 * pace;
+              });
+              // Gentle camera drift following the pointer.
+              const yaw = pointer.x * 0.25 + (reduced ? 0 : Math.sin(t * 0.05) * 0.15);
+              camera.position.set(Math.sin(yaw) * 25, 11 - pointer.y * 2.5, Math.cos(yaw) * 25);
+              camera.lookAt(0, -0.6, 0);
+              renderer.render(scene, camera);
+              // Names follow their planets.
+              const rect = canvas.getBoundingClientRect();
+              const place = (el, obj, lift) => {
+                obj.getWorldPosition(v); v.y += lift; v.project(camera);
+                el.style.transform = `translate(${(v.x * .5 + .5) * rect.width + rect.left}px, ${(-v.y * .5 + .5) * rect.height + rect.top}px) translate(-50%, -100%)`;
+                el.hidden = v.z > 1;
+              };
+              planets.forEach(p => place(p.label, p.mesh, p.body.r + 0.18));
+              place(sunLabel, sun, 1.25);
+            }
+            requestAnimationFrame(frame);
+          })();
+          function hoveredPlanet() { return hovered && planets.find(p => p.body === hovered); }
+        }).catch(() => {});  // offline: the landing still works, without the 3D scene
+      }
+
+      // ---------- Astra: rigged 3D avatar with lip-sync, blinking and expressions ----------
+      let avatarReady = false, level = 0, speaking = false, controller = null, greeted = false;
+      const status = text => { $("avatar-status").textContent = text; };
+      // Mouth shapes (Oculus visemes) queued from the words being spoken.
+      const visemeQueue = [];
+      let smileTarget = 0.18;
+      function wordVisemes(word) {
+        const w = word.toLowerCase().replace(/[^a-z]/g, "");
+        const out = [];
+        for (let i = 0; i < w.length; i++) {
+          const pair = w.slice(i, i + 2), c = w[i];
+          if (pair === "th") { out.push("TH"); i++; continue; }
+          if (pair === "ch" || pair === "sh") { out.push("CH"); i++; continue; }
+          out.push(
+            "a".includes(c) ? "aa" : "e".includes(c) ? "E" : "iy".includes(c) ? "I" : "o".includes(c) ? "O" : "uw".includes(c) ? "U"
+            : "pbm".includes(c) ? "PP" : "fv".includes(c) ? "FF" : "szxc".includes(c) ? "SS" : "jg".includes(c) ? "CH"
+            : "r".includes(c) ? "RR" : "dtl".includes(c) ? "DD" : "n".includes(c) ? "nn" : "kq".includes(c) ? "kk" : "sil"
+          );
+        }
+        return out;
+      }
+      function queueWord(word) {
+        const now = performance.now();
+        const shapes = wordVisemes(word);
+        const step = Math.max(55, Math.min(95, 380 / Math.max(1, shapes.length)));
+        visemeQueue.length = 0;  // follow the voice: newest word wins
+        shapes.forEach((shape, i) => visemeQueue.push({shape, at: now + i * step, until: now + (i + 1) * step}));
+      }
+      function startAvatar() {
+        if (avatarReady) return;
+        avatarReady = true;
+        loadGltf().then(() => {
+          const canvas = $("avatar-canvas");
+          let renderer;
+          try { renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true}); } catch { status("3D unavailable"); return; }
+          renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+          renderer.outputEncoding = THREE.sRGBEncoding;
+          renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+          const scene = new THREE.Scene();
+          const camera = new THREE.PerspectiveCamera(24, 1, 0.01, 50);
+          scene.add(new THREE.HemisphereLight(0xdfe6ff, 0x2a1f44, 0.75));
+          const key = new THREE.DirectionalLight(0xfff0e6, 1.35); key.position.set(-1.2, 1.8, 2.4); scene.add(key);
+          const rimCyan = new THREE.PointLight(0x5ee7ff, 1.6, 6); rimCyan.position.set(1.2, 1.9, -0.8); scene.add(rimCyan);
+          const rimViolet = new THREE.PointLight(0xa78bfa, 1.3, 6); rimViolet.position.set(-1.3, 1.7, -0.9); scene.add(rimViolet);
+          const bones = {}, morphMeshes = [];
+          let restHead = null, restNeck = null, restSpine = null;
+          new THREE.GLTFLoader().load("/static/avatar/astra.glb", gltf => {
+            const avatar = gltf.scene;
+            avatar.traverse(o => {
+              if (o.isBone) bones[o.name] = o;
+              if (o.isMesh) { o.frustumCulled = false; if (o.morphTargetDictionary) morphMeshes.push(o); }
+            });
+            scene.add(avatar);
+            // Relax the arms from the T-pose so the shoulders look natural in a portrait.
+            const lower = (name, angle) => { const b = bones[name]; if (b) b.rotateX(angle); };
+            lower("LeftArm", 1.25); lower("RightArm", 1.25);
+            restHead = bones.Head?.quaternion.clone(); restNeck = bones.Neck?.quaternion.clone(); restSpine = bones.Spine2?.quaternion.clone();
+            avatar.updateMatrixWorld(true);
+            const head = new THREE.Vector3(); (bones.Head || avatar).getWorldPosition(head);
+            camera.position.set(head.x, head.y + 0.03, head.z + 1.55);
+            camera.lookAt(head.x, head.y - 0.07, head.z);
+            camera.userData.target = head.clone();
+            status(speaking ? "Speaking" : "Listening for your question");
+          }, undefined, () => status("Could not load Astra"));
+          const setMorph = (name, value) => {
+            for (const mesh of morphMeshes) {
+              const index = mesh.morphTargetDictionary[name];
+              if (index !== undefined) mesh.morphTargetInfluences[index] = value;
+            }
+          };
+          const getMorph = name => {
+            for (const mesh of morphMeshes) { const i = mesh.morphTargetDictionary[name]; if (i !== undefined) return mesh.morphTargetInfluences[i]; }
+            return 0;
+          };
+          const VISEMES = ["aa", "E", "I", "O", "U", "PP", "FF", "TH", "SS", "CH", "RR", "DD", "nn", "kk", "sil"];
+          const FILLER = ["hello", "planet", "stars", "orbit", "galaxy", "moon", "about", "light", "you"];
+          const pointer = {x: 0, y: 0};
+          addEventListener("pointermove", e => { pointer.x = e.clientX / innerWidth - .5; pointer.y = e.clientY / innerHeight - .5; });
+          let nextBlink = performance.now() + 2500, blinkStart = 0, smile = 0;
+          const look = new THREE.Euler(), quat = new THREE.Quaternion();
+          const clock = new THREE.Clock();
+          function size() { const r = canvas.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height || 1; camera.updateProjectionMatrix(); }
+          addEventListener("resize", size); size();
+          (function frame() {
+            if (!stage.hidden && !document.hidden && morphMeshes.length) {
+              const t = clock.getElapsedTime(), now = performance.now();
+              level = Math.max(0, level - 0.03);
+              stage.style.setProperty("--level", level.toFixed(3));
+              // Lip-sync: ease toward the current mouth shape, back to rest between words.
+              // Voices without word timing still get a moving mouth while speaking.
+              if (speaking && !visemeQueue.some(v => v.until > now)) queueWord(FILLER[Math.floor(Math.random() * FILLER.length)]);
+              const current = visemeQueue.find(v => now >= v.at && now < v.until);
+              for (const v of VISEMES) {
+                const target = current && current.shape === v ? (v === "sil" ? 0 : 0.85) : 0;
+                setMorph("viseme_" + v, getMorph("viseme_" + v) + (target - getMorph("viseme_" + v)) * 0.45);
+              }
+              setMorph("jawOpen", getMorph("jawOpen") + ((current && "aa O E".includes(current.shape) ? 0.18 : 0) - getMorph("jawOpen")) * 0.4);
+              // Natural blinking every 2-6 seconds.
+              if (now > nextBlink) { blinkStart = now; nextBlink = now + 2000 + Math.random() * 4000; }
+              const b = (now - blinkStart) / 160, blink = b < 1 ? Math.sin(b * Math.PI) : 0;
+              setMorph("eyeBlinkLeft", blink); setMorph("eyeBlinkRight", blink);
+              // Expression: a gentle resting smile that grows when greeting.
+              smile += (smileTarget - smile) * 0.05;
+              setMorph("mouthSmile", smile); setMorph("mouthSmileLeft", smile * 0.6); setMorph("mouthSmileRight", smile * 0.6);
+              // Head follows the cursor, breathes, and nods while speaking.
+              const talk = speaking ? level : 0;
+              if (bones.Head && restHead) {
+                look.set(pointer.y * 0.35 + talk * 0.06 * Math.sin(t * 9), pointer.x * 0.6, (reduced ? 0 : Math.sin(t * 0.8) * 0.03) + talk * 0.03 * Math.sin(t * 5));
+                quat.setFromEuler(look); bones.Head.quaternion.copy(restHead).multiply(quat);
+              }
+              if (bones.Neck && restNeck) { quat.setFromEuler(new THREE.Euler(pointer.y * 0.12, pointer.x * 0.2, 0)); bones.Neck.quaternion.copy(restNeck).multiply(quat); }
+              if (bones.Spine2 && restSpine) { quat.setFromEuler(new THREE.Euler(reduced ? 0 : Math.sin(t * 1.4) * 0.012, 0, 0)); bones.Spine2.quaternion.copy(restSpine).multiply(quat); }
+              rimCyan.intensity = 1.6 + talk * 1.6;
+              renderer.render(scene, camera);
+            }
+            requestAnimationFrame(frame);
+          })();
+        }).catch(() => status("3D needs an internet connection"));
+      }
+
+      // ---------- Voice ----------
+      const synth = window.speechSynthesis;
+      let voice = null;
+      function pickVoice() {
+        const voices = synth?.getVoices() || [];
+        // Astra is a woman: prefer natural female English voices.
+        voice = voices.find(v => /natural/i.test(v.name) && /^en/i.test(v.lang) && /aria|jenny|libby|sonia|ava|emma|michelle|ana|natasha|clara/i.test(v.name))
+          || voices.find(v => /^en/i.test(v.lang) && /female|zira|samantha|susan|hazel|karen|moira|tessa|fiona/i.test(v.name))
+          || voices.find(v => /natural/i.test(v.name) && /^en/i.test(v.lang))
+          || voices.find(v => /^en/i.test(v.lang)) || null;
+      }
+      if (synth) { pickVoice(); synth.onvoiceschanged = pickVoice; }
+      function speak(text) {
+        if (!synth) return;
+        synth.cancel();
+        // Short utterances: some browsers stop long ones mid-way.
+        const parts = text.match(/[^.!?]+[.!?]*/g) || [text];
+        parts.forEach((part, i) => {
+          const u = new SpeechSynthesisUtterance(part.trim());
+          if (voice) u.voice = voice;
+          u.rate = 1.0; u.pitch = 1.0;
+          u.onstart = () => {
+            speaking = true; level = 1; status("Speaking"); showStop(true);
+          };
+          u.onboundary = e => {
+            level = 1;
+            const word = part.slice(e.charIndex).match(/^[\w'’-]+/);
+            if (word) queueWord(word[0]);
+          };
+          u.onend = u.onerror = () => { if (i === parts.length - 1) { speaking = false; status("Listening for your question"); showStop(!!controller); } };
+          synth.speak(u);
+        });
+      }
+      function showStop(on) { $("avatar-stop").hidden = !on; $("avatar-ask").hidden = on; }
+
+      // ---------- Microphone ----------
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let recognizer = null, listening = false;
+      if (!Recognition) $("avatar-mic").hidden = true;
+      $("avatar-mic").onclick = () => {
+        if (listening) { recognizer?.stop(); return; }
+        synth?.cancel(); speaking = false;
+        recognizer = new Recognition(); recognizer.lang = "en-US"; recognizer.interimResults = true;
+        recognizer.onstart = () => { listening = true; $("avatar-mic").classList.add("listening"); status("Listening"); };
+        recognizer.onresult = e => {
+          const text = [...e.results].map(r => r[0].transcript).join(" ");
+          $("avatar-question").value = text;
+          if (e.results[e.results.length - 1].isFinal) { recognizer.stop(); ask(text); }
+        };
+        recognizer.onerror = e => { status(e.error === "not-allowed" ? "Microphone blocked" : "Didn't catch that"); };
+        recognizer.onend = () => { listening = false; $("avatar-mic").classList.remove("listening"); if (!controller && !speaking) status("Listening for your question"); };
+        recognizer.start();
+      };
+
+      // ---------- Conversation ----------
+      function bubble(who, html) {
+        const el = document.createElement("div"); el.className = `bubble ${who}`; el.innerHTML = html;
+        $("avatar-log").append(el); el.scrollIntoView({block: "end", behavior: reduced ? "auto" : "smooth"});
+        return el;
+      }
+      const words = text => escapeHtml(text).split(/(\s+)/).map((w, i) => /\s/.test(w) ? w : `<span class="word" style="--i:${Math.min(i / 2, 140)}">${w}</span>`).join("");
+      function say(text, extra = "") { bubble("astra", words(text) + extra); speak(text); }
+      const CHIPS = ["What is a black hole?", "How do stars form?", "Summarize my selected papers", "What is new about exoplanets?"];
+      function chips(list) { $("avatar-chips").innerHTML = list.map(q => `<button type="button">${escapeHtml(q)}</button>`).join(""); }
+      $("avatar-chips").onclick = e => { const b = e.target.closest("button"); if (b) ask(b.textContent); };
+
+      function openAvatar() {
+        stage.hidden = false; startAvatar();
+        if (!greeted) {
+          greeted = true;
+          setTimeout(() => {
+            smileTarget = 0.55; setTimeout(() => { smileTarget = 0.18; }, 4500);
+            say("Hello astronomer! What do you want to know today? Ask me about your papers, explore a concept, or I can search scholarly sources and the web for you.");
+            chips(CHIPS);
+          }, 400);
+        }
+        $("avatar-question").focus();
+      }
+      function closeAvatar() { stop(true); stage.hidden = true; }
+      $("avatar-back").onclick = () => { closeAvatar(); activate("chat"); };
+      $("astra-launch").onclick = openAvatar;
+
+      function stop(quiet) {
+        controller?.abort(); controller = null;
+        synth?.cancel(); speaking = false; recognizer?.stop();
+        showStop(false);
+        if (!quiet) status("Stopped");
+      }
+      $("avatar-stop").onclick = () => stop(false);
+
+      $("avatar-form").onsubmit = e => { e.preventDefault(); ask($("avatar-question").value); };
+      async function ask(question) {
+        question = (question || "").trim();
+        if (!question || controller) return;
+        synth?.cancel();
+        $("avatar-question").value = ""; chips([]);
+        bubble("me", escapeHtml(question));
+        const thinking = bubble("astra", "");
+        const loader = cosmos.progress(thinking, "Astra is researching", ["Searching sources", "Writing the answer", "Linking citations"]);
+        status("Thinking"); showStop(true);
+        controller = new AbortController();
+        const chosen = chosenSources();
+        const sources = selectedDocs.length || chosen.length ? chosen : ["reference", "scholarly"];
+        try {
+          const data = await api(sessionUrl("/draft"), {
+            method: "POST", headers: {"Content-Type": "application/json"}, signal: controller.signal,
+            body: JSON.stringify({question, document_ids: [...selectedDocs], external_sources: sources}),
+          });
+          loader.stop(); thinking.remove(); controller = null;
+          savedAnswers.unshift(data); addToChat(question, data);
+          const text = data.segments.map(s => s.text).join(" ");
+          const spoken = text.length > 900 ? text.slice(0, text.lastIndexOf(".", 900) + 1) + " The full answer is in the chat." : text;
+          bubble("astra", words(text) + `<div class="bubble-links"><button class="btn primary" type="button" data-open-chat>Verify claims in chat</button></div>`);
+          speak(spoken);
+          chips(["Tell me more", "Explain it more simply", ...CHIPS.slice(0, 2)]);
+        } catch (error) {
+          loader.stop(); controller = null;
+          if (error.name === "AbortError") { thinking.innerHTML = "Stopped. Ask me something else whenever you like."; }
+          else { thinking.innerHTML = `<span class="status error">${escapeHtml(error.message)}</span>`; status("Something went wrong"); }
+          showStop(false);
+        }
+      }
+      // The answer also lands in the chat, where it can be verified and turned into an article.
+      function addToChat(question, data) {
+        const log = $("chat-log");
+        const user = document.createElement("div"); user.className = "user-bubble"; user.textContent = question;
+        const block = document.createElement("div"); block.className = "assistant-block";
+        block.innerHTML = `<div class="assistant-mark">✦</div><div class="answer-card">${widget(data)}</div>`;
+        log.append(user, block); $("welcome").hidden = true;
+        renderOverview(); refreshHistory?.();
+      }
+      $("avatar-log").addEventListener("click", e => {
+        if (e.target.closest("[data-open-chat]")) { closeAvatar(); activate("chat"); $("chat-log").lastElementChild?.scrollIntoView({block: "start"}); }
+      });
+
+      // Start last, once every function and variable above exists.
+      // ?astra opens the avatar directly; links to a saved answer skip the landing.
+      if (startParams.has("astra")) { landing.hidden = true; openAvatar(); }
+      else if (deepLink) landing.hidden = true; else startPlanet();
+    })();
   </script>
 </body>
 </html>

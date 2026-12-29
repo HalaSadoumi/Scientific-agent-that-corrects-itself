@@ -12,6 +12,7 @@ from uuid import UUID, uuid4, uuid5
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
@@ -127,6 +128,20 @@ def _model_fallbacks(value: str | None) -> list[str] | None:
 def test_frontend() -> FileResponse:
     """Serve the lightweight upload and retrieval page for local testing."""
     return FileResponse(Path(__file__).parent / "static" / "index.html")
+
+
+# Interface assets (3D avatar model and textures).
+app.mount(
+    "/static",
+    StaticFiles(directory=Path(__file__).parent / "static"),
+    name="static",
+)
+
+
+@app.get("/classic", include_in_schema=False)
+def classic_frontend() -> FileResponse:
+    """The previous light interface, kept for comparison with the new design."""
+    return FileResponse(Path(__file__).parent / "static" / "index.classic.html")
 
 
 class IngestedDocument(BaseModel):

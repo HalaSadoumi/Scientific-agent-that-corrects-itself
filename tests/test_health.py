@@ -78,3 +78,29 @@ def test_graph_endpoint_returns_explicit_disabled_state(monkeypatch) -> None:
     graph_hits = client.get(f"/sessions/{session}/graph/search", params={"q": "NGC 123"})
     assert graph_hits.status_code == 200
     assert graph_hits.json()["hits"] == []
+
+
+def test_new_and_classic_interfaces_are_both_served() -> None:
+    from fastapi.testclient import TestClient
+
+    from agent.api.main import app
+
+    client = TestClient(app)
+    new, classic = client.get("/"), client.get("/classic")
+    assert new.status_code == classic.status_code == 200
+    assert 'id="cosmos-theme"' in new.text and 'id="starfield"' in new.text
+    assert 'id="cosmos-theme"' not in classic.text
+
+
+def test_avatar_assets_and_credit_are_served() -> None:
+    from fastapi.testclient import TestClient
+
+    from agent.api.main import app
+
+    client = TestClient(app)
+    assert client.get("/static/avatar/astra.glb").status_code == 200
+    assert client.get("/static/avatar/astra-face.jpg").status_code == 200
+    assert "CC BY-NC 4.0" in client.get("/static/avatar/LICENSE-astra.txt").text
+    page = client.get("/").text
+    assert 'id="landing"' in page and 'id="avatar-stage"' in page and 'id="astra-launch"' in page
+    assert "CC BY-NC 4.0" in page

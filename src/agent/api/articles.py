@@ -69,6 +69,11 @@ _jobs: dict[str, dict[str, Any]] = {}
 _jobs_lock = threading.Lock()
 # One article at a time keeps within the free model tier's per-minute token limits.
 _run_lock = threading.Semaphore(1)
+_cancelled: set[str] = set()
+
+
+class ArticleCancelled(Exception):
+    """The user stopped the job; it ends at the next step boundary."""
 
 
 class ArticleRequest(BaseModel):
@@ -106,6 +111,9 @@ def _job_file(job_id: str) -> Path:
 def _update(job_id: str | None, **fields: Any) -> dict[str, Any]:
     if job_id is None:  # interface requests run without a job record
         return {}
+    # Every progress update is a safe point to stop a cancelled job.
+    if job_id in _cancelled and fields.get("status") not in {"failed", "cancelled", "completed"}:
+        raise ArticleCancelled
     with _jobs_lock:
         job = _jobs[job_id]
         job.update(fields, updated_at=datetime.now(UTC).isoformat())
@@ -382,11 +390,18 @@ def _run(job_id: str, request: ArticleRequest, session_id: UUID) -> None:
             )
             snapshot = _update(job_id, status="completed", step="Done", result=result)
             metrics.ARTICLES.labels("completed").inc()
+        except ArticleCancelled:
+            snapshot = _update(
+                job_id, status="cancelled", step="Stopped", error="Stopped by the user."
+            )
+            metrics.ARTICLES.labels("cancelled").inc()
         except Exception as exc:
             detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
             logger.warning("Article job %s failed: %s", job_id, detail)
             snapshot = _update(job_id, status="failed", error=str(detail)[:1000])
             metrics.ARTICLES.labels("failed").inc()
+        finally:
+            _cancelled.discard(job_id)
     if request.callback_url:
         _notify(request.callback_url, snapshot)
 
@@ -449,7 +464,7 @@ def _load_job(job_id: UUID) -> dict[str, Any]:
     if not path.is_file():
         raise HTTPException(404, "Article job not found")
     stored: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    if stored.get("status") in {"queued", "running"}:
+    if stored.get("status") in {"queued", "running"} and str(job_id) not in _jobs:
         stored.update(status="failed", error="The API restarted before this job finished.")
     return stored
 
@@ -573,3 +588,22 @@ def article_from_answer(session_id: UUID, audit_id: UUID) -> dict[str, Any]:
     )
     metrics.ARTICLES.labels("completed").inc()
     return {"article_id": str(article_id), **result}
+
+
+def _cancel(job: dict[str, Any]) -> dict[str, Any]:
+    if job.get("status") in {"queued", "running"}:
+        _cancelled.add(str(job["job_id"]))
+        job = {**job, "status": "cancelling", "step": "Stopping after the current step"}
+    return job
+
+
+@router.post("/articles/{job_id}/cancel")
+def cancel_article(job_id: UUID, x_api_key: str | None = Header(default=None)) -> dict[str, Any]:
+    """Stop an article job at its next step; already used requests are not refunded."""
+    _require_key(x_api_key)
+    return _cancel(_load_job(job_id))
+
+
+@router.post("/sessions/{session_id}/articles/{job_id}/cancel")
+def cancel_session_article(session_id: UUID, job_id: UUID) -> dict[str, Any]:
+    return _cancel(_session_job(session_id, job_id))
